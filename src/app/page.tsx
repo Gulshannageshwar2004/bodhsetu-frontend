@@ -1,0 +1,818 @@
+"use client";
+import React, { useState, useRef, useEffect } from 'react';
+import Link from 'next/link';
+
+export default function DashboardPage() {
+  const [isNotesExpanded, setIsNotesExpanded] = useState(true);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  
+  const [activeTab, setActiveTab] = useState("dashboard"); 
+  const [isRightSidebarOpen, setIsRightSidebarOpen] = useState(false);
+  
+  const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [showLoginModal, setShowLoginModal] = useState(false);
+  
+  const [userEmail, setUserEmail] = useState<string | null>(null);
+  
+  // === एडमिन चेक (सिर्फ मेन ईमेल के लिए) ===
+  const isAdmin = userEmail === "gulasanak094@gmail.com";
+  
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [selectedField, setSelectedField] = useState<string | null>(null);
+  const [subjectNotes, setSubjectNotes] = useState<any[]>([]);
+  
+  const [allBooks, setAllBooks] = useState<any[]>([]);
+  const [showBookUploadModal, setShowBookUploadModal] = useState(false);
+  const [bookUploadFile, setBookUploadFile] = useState<File | null>(null);
+  const [bookThumbnailFile, setBookThumbnailFile] = useState<File | null>(null);
+  
+  const [showUploadModal, setShowUploadModal] = useState(false);
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [isUploading, setIsUploading] = useState(false);
+  
+  const [profileImage, setProfileImage] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  
+  const [userName, setUserName] = useState("Guest User");
+  const [isEditingName, setIsEditingName] = useState(false);
+  const [tempName, setTempName] = useState(userName);
+
+  const [userStats, setUserStats] = useState({ downloads: 0, reviews: 0, points: 0 });
+  const [subscription, setSubscription] = useState({ plan: "Free User", validity: "-" });
+  
+  const [purchasedNotes, setPurchasedNotes] = useState<any[]>([]);
+  const [unlockedSingleNotes, setUnlockedSingleNotes] = useState<string[]>([]); 
+
+  // === 100% WORKING DOWNLOAD LOGIC ===
+  const handleRealDownload = async (item: any, type: string = "PDF") => {
+    
+    if (!userEmail) {
+        window.open(item.file_path, "_blank");
+        return;
+    }
+
+    const fileTitle = item.title.endsWith(".pdf") ? item.title : `${item.title}.pdf`;
+    const fileSize = item.file_size || type;
+
+    try {
+      await fetch("http://localhost:8000/api/user/record-download/", {
+        method: "POST",
+        headers: { 
+            "Content-Type": "application/json",
+            "Accept": "application/json"
+        },
+        body: JSON.stringify({
+          email: userEmail,
+          title: fileTitle,
+          size: fileSize,
+          type: type
+        })
+      });
+
+      const now = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      setPurchasedNotes(prev => [
+        { title: fileTitle, size: fileSize, time: now },
+        ...prev.filter(n => n.title !== fileTitle) 
+      ]);
+      setUserStats(prev => ({ ...prev, downloads: prev.downloads + 1 }));
+
+      fetchUserProfile(userEmail); 
+      
+    } catch (err) {
+      console.error("Failed to record download", err);
+    } finally {
+      window.open(item.file_path, "_blank");
+    }
+  };
+
+  // === 1. Razorpay Script Load Logic ===
+  const loadRazorpay = () => {
+    return new Promise((resolve) => {
+      const script = document.createElement("script");
+      script.src = "https://checkout.razorpay.com/v1/checkout.js";
+      script.onload = () => resolve(true);
+      script.onerror = () => resolve(false);
+      document.body.appendChild(script);
+    });
+  };
+
+  // === 2. Secure Auto-Unlock Payment Logic ===
+  const handleCheckout = async (title: string, amount: number, type: "premium" | "note" | "book") => {
+    if (!userEmail) {
+      setShowLoginModal(true);
+      return;
+    }
+
+    const res = await loadRazorpay();
+    if (!res) {
+      alert("Razorpay SDK failed to load. Please check your internet connection.");
+      return;
+    }
+
+    try {
+      // Backend से Order ID बनाएँ
+      const orderResponse = await fetch(`http://localhost:8000/api/payment/create-order/?email=${encodeURIComponent(userEmail)}&amount=${amount}`, { 
+        method: "POST" 
+      });
+      const orderData = await orderResponse.json();
+
+      if (orderData.error) {
+        alert("Could not create order: " + orderData.error);
+        return;
+      }
+
+      // Razorpay Modal Options
+      const options = {
+        key: "rzp_test_your_key_id", // यहाँ अपनी Razorpay Test Key ID डालें
+        amount: orderData.amount,
+        currency: "INR",
+        name: "BodhSetu Library",
+        description: `Unlock ${title}`,
+        order_id: orderData.order_id,
+        handler: async function (response: any) {
+          
+          // User ने पेमेंट कर दिया, अब Backend से Verify करें
+          const verifyRes = await fetch("http://localhost:8000/api/payment/verify/", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              email: userEmail,
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_order_id: response.razorpay_order_id,
+              razorpay_signature: response.razorpay_signature,
+              item_title: title,
+              item_type: type
+            })
+          });
+
+          const verifyData = await verifyRes.json();
+          
+          if (verifyData.error) {
+            alert(verifyData.error);
+          } else {
+            // INSTANT UNLOCK
+            if (type === "premium") {
+              setSubscription({ plan: "Premium Plan", validity: "Lifetime Access" });
+              alert("🎉 Payment Successful! Welcome to BodhSetu Premium.");
+            } else {
+              setUnlockedSingleNotes(prev => [...prev, title]);
+              alert(`🎉 Payment Successful! ${title} is now unlocked.`);
+            }
+            // Stats अपडेट करने के लिए प्रोफ़ाइल रिफ्रेश
+            fetchUserProfile(userEmail);
+          }
+        },
+        prefill: {
+          name: userName,
+          email: userEmail,
+        },
+        theme: {
+          color: "#7638ff" // BodhSetu Theme Color
+        }
+      };
+
+      const paymentObject = new (window as any).Razorpay(options);
+      paymentObject.open();
+
+    } catch (error) {
+      console.error(error);
+      alert("Something went wrong during payment processing.");
+    }
+  };
+
+  useEffect(() => {
+    const urlParams = new URLSearchParams(window.location.search);
+    const loginStatus = urlParams.get("login");
+    const emailParam = urlParams.get("email");
+    
+    if (loginStatus === "success" && emailParam) {
+      localStorage.setItem("bodhsetu_user_email", emailParam);
+      setUserEmail(emailParam);
+      setIsLoggedIn(true); 
+      setIsRightSidebarOpen(true); 
+      window.history.replaceState({}, document.title, window.location.pathname);
+    } else {
+      const savedEmail = localStorage.getItem("bodhsetu_user_email");
+      if (savedEmail) {
+        setUserEmail(savedEmail);
+        setIsLoggedIn(true);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isLoggedIn && userEmail) {
+      fetchUserProfile(userEmail);
+    }
+  }, [isLoggedIn, userEmail]);
+
+  const fetchUserProfile = async (email: string) => {
+    try {
+      const response = await fetch(`http://localhost:8000/api/user/profile/?email=${encodeURIComponent(email)}`);
+      const data = await response.json();
+      if (!data.error) {
+        setUserName(data.name);
+        setTempName(data.name);
+        if (data.profile_image) setProfileImage(data.profile_image);
+        if (data.subscription) setSubscription(data.subscription);
+        
+        if (data.stats) setUserStats(data.stats);
+        if (data.purchased_notes) setPurchasedNotes(data.purchased_notes);
+      }
+    } catch (error) {}
+  };
+
+  useEffect(() => {
+    if (selectedCategory && selectedField) {
+      fetch(`http://localhost:8000/api/notes/${selectedCategory}`)
+        .then(res => res.json())
+        .then(data => { if(!data.error) setSubjectNotes(data.filter((note: any) => note.category === selectedField)); })
+        .catch(err => console.error(err));
+    }
+  }, [selectedCategory, selectedField]);
+
+  useEffect(() => {
+    if (activeTab === "books") {
+      fetch(`http://localhost:8000/api/books/all`)
+        .then(res => res.json())
+        .then(data => { if(!data.error) setAllBooks(data); })
+        .catch(err => console.error(err));
+    }
+  }, [activeTab]);
+
+  useEffect(() => {
+    const handleResize = () => {
+      if (window.innerWidth < 1280) { setIsSidebarOpen(false); setIsRightSidebarOpen(false); } 
+      else { setIsSidebarOpen(true); if(isLoggedIn) setIsRightSidebarOpen(true); }
+    };
+    handleResize(); window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, [isLoggedIn]);
+
+  const handleLogout = () => {
+    localStorage.removeItem("bodhsetu_user_email");
+    setUserEmail(null);
+    setIsLoggedIn(false); setIsRightSidebarOpen(false); setProfileImage(null); 
+    setUserName("Guest User"); setActiveTab("dashboard"); setSelectedCategory(null); setSelectedField(null);
+    setUserStats({ downloads: 0, reviews: 0, points: 0 }); 
+    setPurchasedNotes([]);
+  };
+
+  const saveName = async () => {
+    setUserName(tempName); setIsEditingName(false);
+    if (!userEmail) return;
+    try { await fetch(`http://localhost:8000/api/user/update-name/?email=${encodeURIComponent(userEmail)}&new_name=${encodeURIComponent(tempName)}`, { method: "POST" }); } catch (error) {}
+  };
+
+  const handleImageUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]; if (!file) return;
+    const formData = new FormData(); formData.append("file", file);
+    try {
+      const response = await fetch("http://localhost:8000/api/upload-profile/", { method: "POST", body: formData });
+      const data = await response.json(); if (data.image_url) setProfileImage(data.image_url);
+    } catch (error) { alert("Upload failed"); }
+  };
+
+  const handleAdminNoteUpload = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!uploadFile) return alert("Please select a PDF file");
+    setIsUploading(true);
+    const formData = new FormData();
+    formData.append("title", (e.currentTarget.elements.namedItem("title") as HTMLInputElement).value);
+    formData.append("subject", selectedCategory || "");
+    formData.append("category", selectedField || "");
+    formData.append("price", (e.currentTarget.elements.namedItem("price") as HTMLInputElement).value);
+    formData.append("file", uploadFile);
+
+    try {
+      const res = await fetch("http://localhost:8000/api/admin/upload-note/", { method: "POST", body: formData });
+      const data = await res.json();
+      if(data.note) { setSubjectNotes([...subjectNotes, data.note]); setShowUploadModal(false); setUploadFile(null); alert("Uploaded Successfully! ✅"); }
+      else alert(data.error || "Upload failed");
+    } catch(err) { alert("Error connecting to server"); }
+    setIsUploading(false);
+  };
+
+  const handleDeleteNote = async (noteId: number) => {
+    if(confirm("Are you sure you want to delete this PDF?")) {
+      try {
+        await fetch(`http://localhost:8000/api/admin/delete-note/${noteId}`, { method: "DELETE" });
+        setSubjectNotes(subjectNotes.filter(n => n.id !== noteId));
+      } catch(err) {}
+    }
+  };
+
+  const handleAdminBookUpload = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!bookUploadFile || !bookThumbnailFile) return alert("Please select both PDF and Thumbnail image");
+    
+    setIsUploading(true);
+    const formData = new FormData();
+    
+    const target = e.target as typeof e.target & {
+      title: { value: string };
+      category: { value: string };
+      price: { value: string };
+    };
+
+    formData.append("title", target.title.value);
+    formData.append("category", target.category.value);
+    formData.append("price", target.price.value);
+    formData.append("thumbnail", bookThumbnailFile);
+    formData.append("file", bookUploadFile);
+
+    try {
+      const res = await fetch("http://localhost:8000/api/admin/upload-book/", { 
+        method: "POST", 
+        body: formData 
+      });
+      
+      const data = await res.json();
+      
+      if(data.book) { 
+        setAllBooks(prev => [...prev, data.book]); 
+        setShowBookUploadModal(false); 
+        setBookUploadFile(null); 
+        setBookThumbnailFile(null); 
+        alert("Book Uploaded Successfully! ✅"); 
+      } else {
+        alert(data.error || "Upload failed");
+      }
+    } catch(err) { 
+      console.error(err);
+      alert("Error connecting to server"); 
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  const handleDeleteBook = async (bookId: number) => {
+    if(confirm("Are you sure you want to delete this Book?")) {
+      try {
+        await fetch(`http://localhost:8000/api/admin/delete-book/${bookId}`, { method: "DELETE" });
+        setAllBooks(allBooks.filter(b => b.id !== bookId));
+      } catch(err) {}
+    }
+  };
+
+  const renderMainContent = () => {
+    if (activeTab === "notes") {
+      if (selectedCategory && selectedField) {
+        return (
+          <div className="animate-fade-in w-full transition-all duration-300">
+            <div className="flex justify-between items-center mb-6">
+               <div className="flex items-center gap-4">
+                 <button onClick={() => setSelectedField(null)} className="w-10 h-10 bg-white rounded-full flex items-center justify-center shadow-sm text-gray-600 hover:text-purple-700 hover:shadow-md transition-all font-bold">←</button>
+                 <div>
+                   <p className="text-xs font-bold text-gray-400">{selectedCategory} /</p>
+                   <h3 className="text-xl md:text-2xl font-extrabold text-gray-900">{selectedField} Notes</h3>
+                 </div>
+               </div>
+               
+               {isAdmin && (
+                 <button onClick={() => setShowUploadModal(true)} className="bg-purple-600 text-white px-4 py-2 rounded-xl text-sm font-bold shadow-md hover:bg-purple-700 transition-all flex items-center gap-2">
+                   <span>+</span> Upload PDF
+                 </button>
+               )}
+            </div>
+
+            {subjectNotes.length > 0 ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
+                {subjectNotes.map((note, index) => {
+                  const isUnlocked = isAdmin || subscription.plan.includes("Premium") || unlockedSingleNotes.includes(note.title);
+                  
+                  return (
+                    <div key={index} className="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm hover:shadow-md transition-all flex flex-col h-full">
+                      <div className="w-full h-40 bg-gray-50 rounded-xl mb-3 overflow-hidden relative border border-gray-200">
+                        <div className="absolute inset-0 z-10 cursor-pointer"></div>
+                        <iframe src={`${note.file_path}#toolbar=0&navpanes=0&scrollbar=0&view=FitH`} className="w-full h-[600px] pointer-events-none -mt-12" title={note.title} />
+                        <div className="absolute top-2 right-2 bg-red-600 text-white text-[10px] font-extrabold px-2 py-0.5 rounded shadow-sm z-20">PDF</div>
+                      </div>
+                      <h4 className="font-extrabold text-gray-900 mb-1 line-clamp-2 text-sm">{note.title}</h4>
+                      <p className="text-[10px] font-bold text-gray-400 mb-3">{note.file_size}</p>
+                      <div className="mt-auto pt-4 border-t border-gray-50 flex items-center justify-between">
+                        {isUnlocked ? (
+                          <button type="button" onClick={() => handleRealDownload(note)} className="bg-purple-100 text-purple-700 px-4 py-2 rounded-lg text-xs font-extrabold hover:bg-purple-200 transition-all shadow-sm flex items-center gap-2">
+                            ⬇️ Download
+                          </button>
+                        ) : (
+                          // === FIX: onClick updated to handleCheckout ===
+                          <button onClick={() => { if(!isLoggedIn) setShowLoginModal(true); else handleCheckout(note.title, note.price || 49, "note"); }} className="bg-orange-500 text-white px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 hover:bg-orange-600 transition-all shadow-sm">🔒 Buy for ₹{note.price || 49}</button>
+                        )}
+                        {isAdmin && (
+                          <button onClick={() => handleDeleteNote(note.id)} className="text-red-500 hover:text-red-700 text-sm font-bold ml-4">🗑️</button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="bg-white rounded-3xl border border-dashed border-gray-300 p-10 text-center">
+                <span className="text-4xl mb-3 block">📭</span><h4 className="font-extrabold text-gray-900 mb-1">No Notes Available</h4>
+              </div>
+            )}
+          </div>
+        )
+      }
+
+      if (selectedCategory === "Engineering") {
+        return (
+          <div className="animate-fade-in w-full transition-all duration-300">
+            <div className="flex items-center gap-4 mb-6">
+               <button onClick={() => setSelectedCategory(null)} className="w-10 h-10 bg-white rounded-full flex items-center justify-center shadow-sm text-gray-600 hover:text-purple-700 hover:shadow-md transition-all font-bold">←</button>
+               <h3 className="text-xl md:text-2xl font-extrabold text-gray-900">Engineering Fields</h3>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+              {["Computer Science (CSE)", "Computer Science (CSE-DS)", "Computer Science (CSE-AIML)", "Mechanical Engineering", "Civil Engineering", "Electronics (ECE)", "Information Tech (IT)", "Electrical (EE)"].map((field) => (
+                <div key={field} onClick={() => setSelectedField(field)} className="bg-white p-6 rounded-2xl text-center border border-gray-100 shadow-sm hover:shadow-md hover:border-purple-200 transition-all cursor-pointer group flex flex-col items-center justify-center">
+                  <div className="text-3xl mb-3 group-hover:scale-110 transition-transform text-blue-600">⚙️</div>
+                  <h4 className="text-sm font-extrabold text-gray-800">{field}</h4>
+                </div>
+              ))}
+            </div>
+          </div>
+        )
+      }
+
+      return (
+        <div className="animate-fade-in w-full transition-all duration-300">
+          <div className="flex justify-between items-center mb-5">
+            <h3 className="text-xl md:text-2xl font-extrabold text-gray-900">Explore All Handwritten Notes</h3>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
+            <div onClick={() => { setSelectedCategory('Computer Science') }} className="bg-purple-50 p-6 flex flex-col items-center justify-center rounded-2xl text-center border border-purple-100 hover:shadow-md transition-all cursor-pointer group">
+              <div className="text-4xl mb-3 group-hover:scale-110 transition-transform text-purple-600">💻</div>
+              <p className="text-sm font-bold text-purple-900">Computer Science</p>
+            </div>
+            
+            <div onClick={() => { setSelectedCategory('Engineering') }} className="bg-blue-50 p-6 flex flex-col items-center justify-center rounded-2xl text-center border border-blue-100 hover:shadow-md transition-all cursor-pointer group">
+              <div className="text-4xl mb-3 group-hover:scale-110 transition-transform text-blue-600">⚙️</div>
+              <p className="text-sm font-bold text-blue-900">Engineering</p>
+            </div>
+          </div>
+        </div>
+      );
+    } 
+    
+    if (activeTab === "books") {
+      return (
+        <div className="animate-fade-in w-full transition-all duration-300">
+          <div className="flex justify-between items-center mb-6">
+            <h3 className="text-xl md:text-2xl font-extrabold text-gray-900">Top Books Library</h3>
+            
+            {isAdmin && (
+               <button onClick={() => setShowBookUploadModal(true)} className="bg-blue-600 text-white px-4 py-2 rounded-xl text-sm font-bold shadow-md hover:bg-blue-700 transition-all flex items-center gap-2">
+                 <span>+</span> Upload Book
+               </button>
+            )}
+          </div>
+          
+          {allBooks.length > 0 ? (
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-5">
+              {allBooks.map((book, idx) => {
+                const isUnlocked = isAdmin || subscription.plan.includes("Premium") || unlockedSingleNotes.includes(book.title);
+                return (
+                  <div key={idx} className="group relative flex flex-col bg-white rounded-xl shadow-md hover:shadow-lg transition-all border border-gray-100 overflow-hidden">
+                    <div className="aspect-[2/3] w-full relative overflow-hidden bg-gray-100">
+                      <img src={book.thumbnail_path} alt={book.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent flex flex-col justify-end p-4">
+                        <span className="bg-white/20 backdrop-blur-md text-white text-[9px] font-bold px-2 py-0.5 rounded-full w-max mb-2 border border-white/30">{book.category}</span>
+                        <h4 className="font-extrabold text-sm md:text-base leading-tight text-white drop-shadow-md line-clamp-2">{book.title}</h4>
+                      </div>
+                    </div>
+
+                    <div className="p-3 bg-white flex flex-col gap-2">
+                      {isUnlocked ? (
+                        <button type="button" onClick={() => handleRealDownload(book, "Book PDF")} className="w-full bg-blue-50 text-blue-700 text-center py-2 rounded-lg text-xs font-extrabold hover:bg-blue-100 transition-all shadow-sm flex items-center justify-center">
+                          ⬇️ Read / Download
+                        </button>
+                      ) : (
+                        // === FIX: onClick updated to handleCheckout ===
+                        <button onClick={() => { if(!isLoggedIn) setShowLoginModal(true); else handleCheckout(book.title, book.price || 99, "book"); }} className="w-full bg-orange-500 text-white py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1 hover:bg-orange-600 transition-all shadow-sm">
+                          🔒 Buy for ₹{book.price || 99}
+                        </button>
+                      )}
+                      
+                      {isAdmin && (
+                        <button onClick={() => handleDeleteBook(book.id)} className="w-full text-red-500 hover:text-white hover:bg-red-500 text-[10px] font-bold py-1.5 rounded-md transition-colors border border-red-100">
+                          🗑️ Delete Book
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          ) : (
+            <div className="bg-white rounded-3xl border border-dashed border-gray-300 p-10 text-center mt-6">
+              <span className="text-4xl mb-3 block">📚</span>
+              <h4 className="font-extrabold text-gray-900 mb-1">Library is Empty</h4>
+              <p className="text-sm text-gray-500 font-medium">Digital books will be added soon by the Admin.</p>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    return (
+      <div className="flex flex-col gap-6 md:gap-10 animate-fade-in w-full transition-all duration-300">
+        <div className="rounded-3xl md:rounded-[2rem] p-5 sm:p-8 md:p-10 relative overflow-hidden shadow-sm border border-gray-200 flex items-center bg-cover bg-center md:bg-right bg-no-repeat h-auto md:min-h-[320px]" style={{ backgroundImage: "url('/banner.jpeg')" }}>
+          <div className="absolute inset-0 bg-gradient-to-b md:bg-gradient-to-r from-white/95 via-white/85 to-white/30 md:to-transparent"></div>
+          <div className="z-10 max-w-xl relative w-full mt-2 md:mt-0">
+            <h1 className="text-2xl sm:text-3xl md:text-4xl font-extrabold text-gray-900 mb-2 md:mb-3 tracking-tight drop-shadow-sm leading-tight">
+              {isLoggedIn ? `Welcome Back, ${userName.split(' ')[0]}! 👋` : "Welcome to BodhSetu 👋"}
+            </h1>
+            <p className="text-gray-800 font-bold mb-5 md:mb-8 text-xs sm:text-sm md:text-lg w-[95%] md:w-full leading-snug">Explore Handwritten Notes & Top Books for Study, Learning and Personal Growth.</p>
+            <div className="grid grid-cols-2 gap-2 sm:gap-3 md:flex md:gap-4 w-full">
+              <button onClick={() => { setActiveTab('notes') }} className="bg-white/80 backdrop-blur-md px-3 py-2.5 md:px-6 md:py-4 rounded-xl md:rounded-2xl flex flex-row md:flex-col items-center justify-start md:justify-center gap-2 md:gap-0 shadow-sm border border-white hover:shadow-md hover:-translate-y-1 transition-all md:min-w-[100px]"><span className="text-purple-600 text-lg md:text-2xl md:mb-2">📄</span><span className="text-[11px] md:text-xs font-bold text-gray-800">Notes</span></button>
+              <button onClick={() => { setActiveTab('books') }} className="bg-white/80 backdrop-blur-md px-3 py-2.5 md:px-6 md:py-4 rounded-xl md:rounded-2xl flex flex-row md:flex-col items-center justify-start md:justify-center gap-2 md:gap-0 shadow-sm border border-white hover:shadow-md hover:-translate-y-1 transition-all md:min-w-[100px]"><span className="text-blue-600 text-lg md:text-2xl md:mb-2">📚</span><span className="text-[11px] md:text-xs font-bold text-gray-800">Books</span></button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="flex h-screen bg-[#F4F7FE] font-sans text-gray-900 overflow-hidden relative">
+      {isSidebarOpen && ( <div className="fixed inset-0 bg-black/40 z-30 xl:hidden backdrop-blur-sm transition-opacity" onClick={() => setIsSidebarOpen(false)} /> )}
+      
+      <aside className={`fixed xl:relative z-40 bg-white flex flex-col h-full flex-shrink-0 shadow-[4px_0_24px_rgba(0,0,0,0.05)] transition-transform duration-300 ${isSidebarOpen ? 'w-72 translate-x-0' : 'w-72 -translate-x-full xl:w-20 xl:translate-x-0'}`}>
+        <button onClick={() => setIsSidebarOpen(!isSidebarOpen)} className="hidden xl:flex absolute -right-3 top-8 w-6 h-6 bg-white border border-gray-200 rounded-full items-center justify-center shadow-md text-gray-500 hover:text-purple-600 transition-colors z-30">{isSidebarOpen ? '◀' : '▶'}</button>
+        <button onClick={() => setIsSidebarOpen(false)} className="xl:hidden absolute right-4 top-6 text-gray-400 hover:text-gray-800 text-xl font-bold">✕</button>
+
+        <div className={`h-20 flex items-center border-b border-gray-50 ${isSidebarOpen ? 'px-8 gap-3' : 'justify-center'}`}>
+          <div className="w-10 h-10 bg-gradient-to-br from-purple-600 to-indigo-700 text-white rounded-xl flex items-center justify-center font-bold text-xl shadow-lg flex-shrink-0 cursor-pointer" onClick={() => {setActiveTab('dashboard'); setSelectedCategory(null); setSelectedField(null);}}>📖</div>
+          {isSidebarOpen && (
+            <div className="overflow-hidden whitespace-nowrap cursor-pointer" onClick={() => {setActiveTab('dashboard'); setSelectedCategory(null); setSelectedField(null);}}>
+              <h2 className="text-2xl font-extrabold text-gray-900 tracking-tight leading-none">BodhSetu</h2>
+              <span className="text-[10px] text-gray-500 font-semibold tracking-wider">ज्ञान • अध्ययन • पुस्तकालय</span>
+            </div>
+          )}
+        </div>
+        
+        <nav className={`flex-1 py-6 overflow-y-auto space-y-1.5 scrollbar-hide ${isSidebarOpen ? 'px-4' : 'px-2'}`}>
+          <button onClick={() => {setActiveTab('dashboard'); setSelectedCategory(null); setSelectedField(null);}} className={`w-full flex items-center ${isSidebarOpen ? 'gap-3 px-5' : 'justify-center'} py-3.5 rounded-xl font-semibold shadow-sm transition-all ${activeTab === 'dashboard' ? 'bg-purple-700 text-white shadow-md' : 'bg-transparent text-gray-600 hover:bg-purple-50 hover:text-purple-700'}`}>
+            <span className="text-xl">🏠</span>{isSidebarOpen && <span>Dashboard</span>}
+          </button>
+          
+          <div className="pt-2 pb-1">
+            <div onClick={() => {setActiveTab('notes'); setSelectedCategory(null); setSelectedField(null); if (isSidebarOpen) setIsNotesExpanded(true);}} className={`flex items-center ${isSidebarOpen ? 'justify-between px-5' : 'justify-center'} py-3 font-bold rounded-xl cursor-pointer transition-colors ${activeTab === 'notes' ? 'bg-purple-50 text-purple-700' : 'text-gray-700 hover:bg-gray-50'}`}>
+              <div className={`flex items-center ${isSidebarOpen ? 'gap-3' : ''}`}><span className="text-xl">📄</span>{isSidebarOpen && <span>Handwritten Notes</span>}</div>
+              {isSidebarOpen && <span onClick={(e) => { e.stopPropagation(); setIsNotesExpanded(!isNotesExpanded); }} className={`text-xs transition-transform duration-300 ${isNotesExpanded ? 'rotate-180' : ''} p-2`}>▼</span>}
+            </div>
+            
+            {isSidebarOpen && isNotesExpanded && (
+              <div className="pl-14 pr-4 py-2 space-y-3.5 text-sm text-gray-500 font-medium">
+                <p className="hover:text-purple-700 cursor-pointer transition-colors flex items-center gap-2" onClick={() => {setActiveTab('notes'); setSelectedCategory('Engineering'); setSelectedField(null);}}><span className="w-1 h-1 bg-gray-300 rounded-full"></span> B.Tech / Engineering</p>
+                <p className="hover:text-purple-700 cursor-pointer transition-colors flex items-center gap-2" onClick={() => {setActiveTab('notes'); setSelectedCategory('Computer Science'); setSelectedField(null);}}><span className="w-1 h-1 bg-gray-300 rounded-full"></span> Computer Science (CSE)</p>
+              </div>
+            )}
+          </div>
+
+          <button onClick={() => {setActiveTab('books'); setSelectedCategory(null); setSelectedField(null);}} className={`w-full flex items-center ${isSidebarOpen ? 'gap-3 px-5' : 'justify-center'} py-3 rounded-xl font-semibold transition-all ${activeTab === 'books' ? 'bg-purple-50 text-purple-700' : 'bg-transparent text-gray-600 hover:bg-purple-50 hover:text-purple-700'}`}>
+            <span className="text-xl">📚</span>{isSidebarOpen && <span>Top Books Library</span>}
+          </button>
+        </nav>
+      </aside>
+
+      <div className="flex-1 flex flex-col h-full overflow-hidden bg-[#F4F7FE] transition-all duration-300">
+        <header className="h-20 bg-white/80 backdrop-blur-md flex items-center justify-between px-4 md:px-8 flex-shrink-0 z-10 border-b border-white/50 shadow-[0_2px_10px_rgba(0,0,0,0.01)]">
+          <div className="flex items-center">
+            <button onClick={() => {setIsSidebarOpen(true); if (window.innerWidth < 1280) setIsRightSidebarOpen(false);}} className="xl:hidden text-gray-600 text-3xl mr-4 hover:text-purple-700 transition-colors">☰</button>
+            <div className="hidden lg:flex items-center gap-2 bg-gray-50/50 p-1.5 rounded-2xl border border-gray-100">
+              <button onClick={() => {setActiveTab('dashboard'); setSelectedCategory(null); setSelectedField(null);}} className={`px-5 py-2 rounded-xl font-bold text-sm flex items-center gap-2 transition-colors ${activeTab === 'dashboard' ? 'bg-white shadow-sm text-purple-700' : 'text-gray-600 hover:text-purple-700'}`}>🏠 Dashboard</button>
+              <button onClick={() => {setActiveTab('notes'); setSelectedCategory(null); setSelectedField(null);}} className={`px-5 py-2 rounded-xl font-bold text-sm flex items-center gap-2 transition-colors ${activeTab === 'notes' ? 'bg-white shadow-sm text-purple-700' : 'text-gray-600 hover:text-purple-700'}`}>📄 Notes</button>
+              <button onClick={() => {setActiveTab('books'); setSelectedCategory(null); setSelectedField(null);}} className={`px-5 py-2 rounded-xl font-bold text-sm flex items-center gap-2 transition-colors ${activeTab === 'books' ? 'bg-white shadow-sm text-purple-700' : 'text-gray-600 hover:text-purple-700'}`}>📚 Books</button>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-6 flex-1 justify-end">
+            <div className="relative w-full max-w-md hidden md:block">
+              <span className="absolute left-4 top-2.5 text-gray-400">🔍</span>
+              <input type="text" placeholder={`Search ${activeTab}...`} className="w-full bg-white border border-gray-200 rounded-full px-5 py-2.5 pl-11 outline-none focus:border-purple-400 focus:ring-4 focus:ring-purple-50 transition-all text-sm text-gray-700 shadow-sm" />
+            </div>
+            {isLoggedIn ? (
+              <div className="flex items-center gap-4">
+                <div onClick={() => setIsRightSidebarOpen(!isRightSidebarOpen)} className="flex items-center gap-3 cursor-pointer hover:opacity-80 transition bg-white xl:bg-transparent p-1 xl:p-0 rounded-full xl:rounded-none shadow-sm xl:shadow-none">
+                  <div className="w-9 h-9 md:w-10 md:h-10 bg-[#7638ff] text-white rounded-full flex items-center justify-center font-bold text-lg shadow-sm overflow-hidden">
+                    {profileImage ? <img src={profileImage} alt="Profile" className="w-full h-full object-cover" /> : userName.charAt(0).toUpperCase()}
+                  </div>
+                  <div className="hidden md:flex flex-col text-[13px] font-bold text-gray-800 leading-tight">
+                    <span>{userName.split(' ')[0]}</span><span className="flex items-center gap-1 text-gray-500 text-[10px]">Profile ▼</span>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <button onClick={() => setShowLoginModal(true)} className="px-4 py-2 sm:px-6 sm:py-2.5 bg-purple-700 text-white font-bold rounded-xl hover:bg-purple-800 transition-colors shadow-md text-sm sm:text-base">Login / Sign Up</button>
+            )}
+          </div>
+        </header>
+
+        <main className={`flex-1 overflow-y-auto p-4 md:p-8 scrollbar-hide transition-all duration-300 ${isRightSidebarOpen ? 'xl:pr-[340px]' : ''}`}>
+          <div className="max-w-[1600px] mx-auto flex flex-col gap-6 md:gap-10">
+            <div className="w-full min-w-0">{renderMainContent()}</div>
+          </div>
+        </main>
+
+        {isLoggedIn && (
+          <>
+            {isRightSidebarOpen && ( <div className="fixed inset-0 bg-black/40 z-40 xl:hidden backdrop-blur-sm transition-opacity" onClick={() => setIsRightSidebarOpen(false)} /> )}
+
+            <div className={`fixed top-0 right-0 h-full z-50 w-[85%] sm:w-[360px] xl:w-[320px] flex-shrink-0 bg-[#F4F7FE] shadow-2xl xl:shadow-[-4px_0_24px_rgba(0,0,0,0.05)] p-5 sm:p-6 overflow-y-auto scrollbar-hide transition-transform duration-300 flex flex-col gap-4 ${isRightSidebarOpen ? 'translate-x-0' : 'translate-x-full'}`}>
+              
+              <div className="bg-white rounded-3xl border border-gray-100 shadow-[0_2px_15px_rgba(0,0,0,0.02)] p-5 relative">
+                <input type="file" accept="image/*" className="hidden" ref={fileInputRef} onChange={handleImageUpload} />
+                <div className="flex items-center gap-4 mb-4 relative mt-6">
+                  <div onClick={() => fileInputRef.current?.click()} className="w-14 h-14 bg-[#7638ff] text-white rounded-full flex items-center justify-center text-3xl font-bold shadow-md cursor-pointer relative group flex-shrink-0">
+                    {profileImage ? <img src={profileImage} alt="Profile" className="w-full h-full object-cover rounded-full" /> : userName.charAt(0).toUpperCase()}
+                  </div>
+                  
+                  <div className="flex-1 overflow-hidden">
+                    <div className="flex justify-between items-start">
+                      {isEditingName ? (
+                        <div className="flex items-center gap-1 mb-1">
+                          <input type="text" value={tempName} onChange={(e) => setTempName(e.target.value)} className="border border-gray-300 rounded px-1.5 py-0.5 text-sm outline-none w-28 font-bold" autoFocus />
+                          <button onClick={saveName} className="bg-green-500 text-white text-[10px] px-1.5 py-1 rounded font-bold">Save</button>
+                        </div>
+                      ) : (
+                        <h3 className="text-lg font-extrabold text-gray-900 leading-none mb-1">{userName}</h3>
+                      )}
+                      {!isEditingName && <button onClick={() => setIsEditingName(true)} className="text-gray-400 hover:text-purple-600 text-xs ml-2">✏️</button>}
+                    </div>
+                    
+                    {!isEditingName && <p className="text-[10px] font-bold text-gray-400 mb-1.5 truncate">{userEmail}</p>}
+                    {!isEditingName && <span className="inline-block bg-[#eef0fc] text-[#4f5ee3] text-[10px] font-extrabold px-3 py-1 rounded-full">{subscription.plan}</span>}
+                  </div>
+                </div>
+
+                <div className="flex gap-2 w-full mt-2">
+                  <div className="flex-1 border border-gray-100 rounded-xl py-2 flex flex-col items-center justify-center">
+                    <span className="text-purple-600 mb-1 text-lg">📥</span><h4 className="font-extrabold text-gray-900 text-sm leading-none">{userStats.downloads}</h4><p className="text-[9px] text-gray-500 font-bold mt-1">Downloads</p>
+                  </div>
+                  <div className="flex-1 border border-gray-100 rounded-xl py-2 flex flex-col items-center justify-center">
+                    <span className="text-[#ff4757] mb-1 text-lg">⭐</span><h4 className="font-extrabold text-gray-900 text-sm leading-none">{userStats.reviews}</h4><p className="text-[9px] text-gray-500 font-bold mt-1">Reviews</p>
+                  </div>
+                  <div className="flex-1 border border-gray-100 rounded-xl py-2 flex flex-col items-center justify-center">
+                    <span className="text-[#ff4757] mb-1 text-lg">🎁</span><h4 className="font-extrabold text-gray-900 text-sm leading-none">{userStats.points}</h4><p className="text-[9px] text-gray-500 font-bold mt-1">Points</p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-gradient-to-br from-purple-600 to-indigo-800 rounded-3xl p-5 text-white shadow-md relative overflow-hidden h-auto flex flex-col justify-center min-h-[160px]">
+                  <h3 className="font-extrabold text-base flex items-center gap-2 mb-3 z-10 relative">👑 Upgrade to Premium</h3>
+                  <ul className="text-[11px] space-y-1.5 mb-4 font-medium opacity-90 z-10 relative">
+                    <li className="flex items-center gap-2">✓ Unlock all Handwritten Notes</li>
+                    <li className="flex items-center gap-2">✓ Download Unlimited PDFs</li>
+                    <li className="flex items-center gap-2">✓ Access Top Books Library</li>
+                  </ul>
+                  {/* === FIX: onClick updated to handleCheckout === */}
+                  <button onClick={() => handleCheckout("BodhSetu Premium Subscription", 2000, "premium")} className="w-full bg-white text-purple-700 font-bold py-2.5 rounded-xl shadow-sm hover:bg-gray-50 transition-colors text-sm z-10 relative mt-auto">Get Premium Now →</button>
+                  <div className="absolute right-[-10px] top-[30%] text-[80px] opacity-20 rotate-12 pointer-events-none">👑</div>
+              </div>
+
+              <div className="bg-white rounded-3xl border border-gray-100 shadow-[0_2px_15px_rgba(0,0,0,0.02)] p-4 flex-1">
+                <div className="flex justify-between items-center mb-4">
+                  <h3 className="font-extrabold text-gray-900 text-sm">Recent Downloads</h3>
+                </div>
+                <div className="space-y-3">
+                  {purchasedNotes.length > 0 ? (
+                    purchasedNotes.map((note, index) => (
+                      <div key={index} className="flex items-center gap-3">
+                        <div className="w-10 h-10 bg-red-50 text-red-500 rounded-xl flex items-center justify-center font-bold text-[10px] flex-shrink-0">PDF</div>
+                        <div className="flex-1 overflow-hidden">
+                          <h4 className="text-[12px] font-bold text-gray-900 truncate mb-0.5">{note.title}</h4>
+                          <p className="text-[9px] font-medium text-gray-500">{note.size} • {note.time}</p>
+                        </div>
+                        <div className="w-5 h-5 bg-green-500 text-white rounded-full flex items-center justify-center text-[10px] font-bold shadow-sm flex-shrink-0">✓</div>
+                      </div>
+                    ))
+                  ) : ( <div className="text-center py-6"><p className="text-xs font-bold text-gray-400">Not any PDF downloaded</p></div> )}
+                </div>
+                <div className="mt-6 flex flex-col gap-2 border-t border-gray-100 pt-4 pb-2">
+                  <button onClick={handleLogout} className="bg-red-50 text-red-600 rounded-2xl p-2.5 flex items-center justify-center gap-3 text-sm font-bold hover:bg-red-100 transition-colors w-full shadow-sm">
+                    <span className="text-base">🚪</span> Logout Securely
+                  </button>
+                </div>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+
+       {/* ======= LOGIN MODAL POPUP ======= */}
+      {showLoginModal && (
+        <div 
+          className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 z-50"
+          onClick={() => setShowLoginModal(false)}
+        >
+          <div 
+            className="bg-white p-6 md:p-8 rounded-3xl shadow-2xl max-w-sm w-full relative"
+            onClick={(e) => e.stopPropagation()} 
+          >
+            <button onClick={() => setShowLoginModal(false)} className="absolute top-4 right-4 text-gray-400 hover:text-gray-900 font-bold text-xl">✕</button>
+            <div className="text-center mb-6">
+              <div className="w-10 h-10 bg-purple-100 text-purple-700 rounded-full flex items-center justify-center mx-auto mb-3 text-xl">🔐</div>
+              <h2 className="text-xl md:text-2xl font-bold text-gray-900 mb-1">Login to BodhSetu</h2>
+            </div>
+            
+            <div className="space-y-3 mb-4">
+              <button onClick={() => { window.location.href = "http://localhost:8000/api/auth/google/login"; }} className="w-full flex items-center justify-center gap-3 border border-gray-300 p-3 rounded-xl hover:bg-gray-50 font-bold text-sm md:text-base text-gray-700 transition">
+                <img src="https://www.svgrepo.com/show/475656/google-color.svg" className="w-5 h-5" alt="Google" /> Continue with Google
+              </button>
+              <button onClick={() => { window.location.href = "http://localhost:8000/api/auth/facebook/login"; }} className="w-full flex items-center justify-center gap-3 bg-[#1877F2] text-white p-3 rounded-xl hover:bg-[#166fe5] font-bold text-sm md:text-base transition">
+                <img src="https://www.svgrepo.com/show/475647/facebook-color.svg" className="w-5 h-5 filter brightness-0 invert" alt="Facebook" /> Continue with Facebook
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ======= ADMIN NOTE UPLOAD MODAL ======= */}
+      {showUploadModal && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white p-6 md:p-8 rounded-3xl shadow-2xl max-w-md w-full relative">
+            <button onClick={() => setShowUploadModal(false)} className="absolute top-4 right-4 text-gray-400 hover:text-gray-900 font-bold text-xl">✕</button>
+            <h2 className="text-2xl font-extrabold text-gray-900 mb-1">Upload New PDF Note</h2>
+            
+            <form onSubmit={handleAdminNoteUpload} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">PDF Title</label>
+                <input name="title" required type="text" placeholder="e.g. Unit 1" className="w-full border border-gray-200 rounded-xl p-3 outline-none focus:border-purple-500 text-sm font-bold text-gray-800" />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Price (₹)</label>
+                <input name="price" required type="number" min="0" defaultValue="49" className="w-full border border-gray-200 rounded-xl p-3 outline-none focus:border-purple-500 text-sm font-bold text-gray-800" />
+              </div>
+              <div className="border-2 border-dashed border-gray-300 rounded-xl p-6 text-center hover:bg-gray-50 transition-colors">
+                <input type="file" accept="application/pdf" required onChange={(e) => setUploadFile(e.target.files?.[0] || null)} className="hidden" id="pdfUpload" />
+                <label htmlFor="pdfUpload" className="cursor-pointer flex flex-col items-center">
+                  <span className="text-4xl mb-2">📄</span>
+                  <span className="text-sm font-extrabold text-purple-600">{uploadFile ? uploadFile.name : "Select PDF File"}</span>
+                </label>
+              </div>
+              <button type="submit" disabled={isUploading} className="w-full bg-purple-700 text-white font-bold p-3 rounded-xl hover:bg-purple-800 transition shadow-md">
+                {isUploading ? "Uploading..." : "Upload Note"}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ======= ADMIN BOOK UPLOAD MODAL ======= */}
+      {showBookUploadModal && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white p-6 md:p-8 rounded-3xl shadow-2xl max-w-md w-full relative">
+            <button onClick={() => setShowBookUploadModal(false)} className="absolute top-4 right-4 text-gray-400 hover:text-gray-900 font-bold text-xl">✕</button>
+            <h2 className="text-2xl font-extrabold text-gray-900 mb-1">Upload New Book</h2>
+            
+            <form onSubmit={handleAdminBookUpload} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Book Title</label>
+                <input name="title" required type="text" placeholder="e.g. Psychology of Money" className="w-full border border-gray-200 rounded-xl p-2.5 outline-none focus:border-blue-500 text-sm font-bold text-gray-800" />
+              </div>
+              <div className="flex gap-3">
+                <div className="flex-1">
+                  <label className="block text-xs font-bold text-gray-700 mb-1">Category</label>
+                  <select name="category" required className="w-full border border-gray-200 rounded-xl p-2.5 outline-none focus:border-blue-500 text-sm font-bold text-gray-800 bg-white">
+                    <option value="Psychology">Psychology</option>
+                    <option value="Self Growth">Self Growth</option>
+                    <option value="Finance">Finance</option>
+                    <option value="Love & Relationships">Love & Relationships</option>
+                    <option value="Life Philosophy">Life Philosophy</option>
+                  </select>
+                </div>
+                <div className="flex-1">
+                  <label className="block text-xs font-bold text-gray-700 mb-1">Price (₹)</label>
+                  <input name="price" required type="number" min="0" defaultValue="99" className="w-full border border-gray-200 rounded-xl p-2.5 outline-none focus:border-blue-500 text-sm font-bold text-gray-800" />
+                </div>
+              </div>
+              
+              <div className="flex gap-3">
+                <div className="flex-1 border-2 border-dashed border-gray-300 rounded-xl p-4 text-center hover:bg-gray-50 transition-colors">
+                  <input type="file" accept="image/*" onChange={(e) => setBookThumbnailFile(e.target.files?.[0] || null)} className="hidden" id="thumbUpload" />
+                  <label htmlFor="thumbUpload" className="cursor-pointer flex flex-col items-center">
+                    <span className="text-2xl mb-1">🖼️</span>
+                    <span className="text-[10px] font-extrabold text-blue-600 line-clamp-1">{bookThumbnailFile ? bookThumbnailFile.name : "Cover Image"}</span>
+                  </label>
+                </div>
+                <div className="flex-1 border-2 border-dashed border-gray-300 rounded-xl p-4 text-center hover:bg-gray-50 transition-colors">
+                  <input type="file" accept="application/pdf" onChange={(e) => setBookUploadFile(e.target.files?.[0] || null)} className="hidden" id="bookPdfUpload" />
+                  <label htmlFor="bookPdfUpload" className="cursor-pointer flex flex-col items-center">
+                    <span className="text-2xl mb-1">📄</span>
+                    <span className="text-[10px] font-extrabold text-red-600 line-clamp-1">{bookUploadFile ? bookUploadFile.name : "Book PDF"}</span>
+                  </label>
+                </div>
+              </div>
+
+              <button type="submit" disabled={isUploading} className="w-full bg-blue-600 text-white font-bold p-3 rounded-xl hover:bg-blue-700 transition shadow-md">
+                {isUploading ? "Uploading..." : "Upload Book"}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
