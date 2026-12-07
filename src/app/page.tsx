@@ -1,8 +1,10 @@
 "use client";
 import React, { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation'; 
 
 export default function DashboardPage() {
+  const router = useRouter(); 
   const [isNotesExpanded, setIsNotesExpanded] = useState(true);
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   
@@ -14,7 +16,6 @@ export default function DashboardPage() {
   
   const [userEmail, setUserEmail] = useState<string | null>(null);
   
-  // === एडमिन चेक (सिर्फ मेन ईमेल के लिए) ===
   const isAdmin = userEmail === "gulasanak094@gmail.com";
   
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
@@ -43,41 +44,23 @@ export default function DashboardPage() {
   const [purchasedNotes, setPurchasedNotes] = useState<any[]>([]);
   const [unlockedSingleNotes, setUnlockedSingleNotes] = useState<string[]>([]); 
 
-  // === 100% WORKING DOWNLOAD LOGIC ===
   const handleRealDownload = async (item: any, type: string = "PDF") => {
-    
     if (!userEmail) {
         window.open(item.file_path, "_blank");
         return;
     }
-
     const fileTitle = item.title.endsWith(".pdf") ? item.title : `${item.title}.pdf`;
     const fileSize = item.file_size || type;
-
     try {
-      await fetch("http://localhost:8000/api/user/record-download/", {
+      await fetch("https://bodhsetu-backend.onrender.com/api/user/record-download/", {
         method: "POST",
-        headers: { 
-            "Content-Type": "application/json",
-            "Accept": "application/json"
-        },
-        body: JSON.stringify({
-          email: userEmail,
-          title: fileTitle,
-          size: fileSize,
-          type: type
-        })
+        headers: { "Content-Type": "application/json", "Accept": "application/json" },
+        body: JSON.stringify({ email: userEmail, title: fileTitle, size: fileSize, type: type })
       });
-
       const now = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-      setPurchasedNotes(prev => [
-        { title: fileTitle, size: fileSize, time: now },
-        ...prev.filter(n => n.title !== fileTitle) 
-      ]);
+      setPurchasedNotes(prev => [{ title: fileTitle, size: fileSize, time: now }, ...prev.filter(n => n.title !== fileTitle)]);
       setUserStats(prev => ({ ...prev, downloads: prev.downloads + 1 }));
-
       fetchUserProfile(userEmail); 
-      
     } catch (err) {
       console.error("Failed to record download", err);
     } finally {
@@ -85,7 +68,6 @@ export default function DashboardPage() {
     }
   };
 
-  // === 1. Razorpay Script Load Logic ===
   const loadRazorpay = () => {
     return new Promise((resolve) => {
       const script = document.createElement("script");
@@ -96,61 +78,39 @@ export default function DashboardPage() {
     });
   };
 
-  // === 2. Secure Auto-Unlock Payment Logic ===
   const handleCheckout = async (title: string, amount: number, type: "premium" | "note" | "book") => {
     if (!userEmail) {
       setShowLoginModal(true);
       return;
     }
-
     const res = await loadRazorpay();
-    if (!res) {
-      alert("Razorpay SDK failed to load. Please check your internet connection.");
-      return;
-    }
+    if (!res) { alert("Razorpay SDK failed to load."); return; }
 
     try {
-      // Backend से Order ID बनाएँ
-      const orderResponse = await fetch(`http://localhost:8000/api/payment/create-order/?email=${encodeURIComponent(userEmail)}&amount=${amount}`, { 
-        method: "POST" 
-      });
+      const orderResponse = await fetch(`https://bodhsetu-backend.onrender.com/api/payment/create-order/?email=${encodeURIComponent(userEmail)}&amount=${amount}`, { method: "POST" });
       const orderData = await orderResponse.json();
+      if (orderData.error) { alert("Could not create order: " + orderData.error); return; }
 
-      if (orderData.error) {
-        alert("Could not create order: " + orderData.error);
-        return;
-      }
-
-      // Razorpay Modal Options
       const options = {
-        key: "rzp_test_your_key_id", // यहाँ अपनी Razorpay Test Key ID डालें
+        key: "rzp_test_your_key_id", 
         amount: orderData.amount,
         currency: "INR",
         name: "BodhSetu Library",
         description: `Unlock ${title}`,
         order_id: orderData.order_id,
         handler: async function (response: any) {
-          
-          // User ने पेमेंट कर दिया, अब Backend से Verify करें
-          const verifyRes = await fetch("http://localhost:8000/api/payment/verify/", {
+          const verifyRes = await fetch("https://bodhsetu-backend.onrender.com/api/payment/verify/", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              email: userEmail,
-              razorpay_payment_id: response.razorpay_payment_id,
-              razorpay_order_id: response.razorpay_order_id,
-              razorpay_signature: response.razorpay_signature,
-              item_title: title,
-              item_type: type
+              email: userEmail, razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_order_id: response.razorpay_order_id, razorpay_signature: response.razorpay_signature,
+              item_title: title, item_type: type
             })
           });
-
           const verifyData = await verifyRes.json();
-          
-          if (verifyData.error) {
-            alert(verifyData.error);
-          } else {
-            // INSTANT UNLOCK
+          if (verifyData.error) { alert(verifyData.error); } 
+          else {
             if (type === "premium") {
               setSubscription({ plan: "Premium Plan", validity: "Lifetime Access" });
               alert("🎉 Payment Successful! Welcome to BodhSetu Premium.");
@@ -158,64 +118,44 @@ export default function DashboardPage() {
               setUnlockedSingleNotes(prev => [...prev, title]);
               alert(`🎉 Payment Successful! ${title} is now unlocked.`);
             }
-            // Stats अपडेट करने के लिए प्रोफ़ाइल रिफ्रेश
             fetchUserProfile(userEmail);
           }
         },
-        prefill: {
-          name: userName,
-          email: userEmail,
-        },
-        theme: {
-          color: "#7638ff" // BodhSetu Theme Color
-        }
+        prefill: { name: userName, email: userEmail },
+        theme: { color: "#7638ff" }
       };
-
       const paymentObject = new (window as any).Razorpay(options);
       paymentObject.open();
-
-    } catch (error) {
-      console.error(error);
-      alert("Something went wrong during payment processing.");
-    }
+    } catch (error) { alert("Something went wrong during payment processing."); }
   };
 
   useEffect(() => {
     const urlParams = new URLSearchParams(window.location.search);
     const loginStatus = urlParams.get("login");
     const emailParam = urlParams.get("email");
-    
     if (loginStatus === "success" && emailParam) {
       localStorage.setItem("bodhsetu_user_email", emailParam);
       setUserEmail(emailParam);
-      setIsLoggedIn(true); 
-      setIsRightSidebarOpen(true); 
+      setIsLoggedIn(true); setIsRightSidebarOpen(true); 
       window.history.replaceState({}, document.title, window.location.pathname);
     } else {
       const savedEmail = localStorage.getItem("bodhsetu_user_email");
-      if (savedEmail) {
-        setUserEmail(savedEmail);
-        setIsLoggedIn(true);
-      }
+      if (savedEmail) { setUserEmail(savedEmail); setIsLoggedIn(true); }
     }
   }, []);
 
   useEffect(() => {
-    if (isLoggedIn && userEmail) {
-      fetchUserProfile(userEmail);
-    }
+    if (isLoggedIn && userEmail) fetchUserProfile(userEmail);
   }, [isLoggedIn, userEmail]);
 
   const fetchUserProfile = async (email: string) => {
     try {
-      const response = await fetch(`http://localhost:8000/api/user/profile/?email=${encodeURIComponent(email)}`);
+      const response = await fetch(`https://bodhsetu-backend.onrender.com/api/user/profile/?email=${encodeURIComponent(email)}`);
       const data = await response.json();
       if (!data.error) {
-        setUserName(data.name);
-        setTempName(data.name);
+        setUserName(data.name); setTempName(data.name);
         if (data.profile_image) setProfileImage(data.profile_image);
         if (data.subscription) setSubscription(data.subscription);
-        
         if (data.stats) setUserStats(data.stats);
         if (data.purchased_notes) setPurchasedNotes(data.purchased_notes);
       }
@@ -223,17 +163,8 @@ export default function DashboardPage() {
   };
 
   useEffect(() => {
-    if (selectedCategory && selectedField) {
-      fetch(`http://localhost:8000/api/notes/${selectedCategory}`)
-        .then(res => res.json())
-        .then(data => { if(!data.error) setSubjectNotes(data.filter((note: any) => note.category === selectedField)); })
-        .catch(err => console.error(err));
-    }
-  }, [selectedCategory, selectedField]);
-
-  useEffect(() => {
     if (activeTab === "books") {
-      fetch(`http://localhost:8000/api/books/all`)
+      fetch(`https://bodhsetu-backend.onrender.com/api/books/all`)
         .then(res => res.json())
         .then(data => { if(!data.error) setAllBooks(data); })
         .catch(err => console.error(err));
@@ -251,105 +182,50 @@ export default function DashboardPage() {
 
   const handleLogout = () => {
     localStorage.removeItem("bodhsetu_user_email");
-    setUserEmail(null);
-    setIsLoggedIn(false); setIsRightSidebarOpen(false); setProfileImage(null); 
+    setUserEmail(null); setIsLoggedIn(false); setIsRightSidebarOpen(false); setProfileImage(null); 
     setUserName("Guest User"); setActiveTab("dashboard"); setSelectedCategory(null); setSelectedField(null);
-    setUserStats({ downloads: 0, reviews: 0, points: 0 }); 
-    setPurchasedNotes([]);
+    setUserStats({ downloads: 0, reviews: 0, points: 0 }); setPurchasedNotes([]);
   };
 
   const saveName = async () => {
     setUserName(tempName); setIsEditingName(false);
     if (!userEmail) return;
-    try { await fetch(`http://localhost:8000/api/user/update-name/?email=${encodeURIComponent(userEmail)}&new_name=${encodeURIComponent(tempName)}`, { method: "POST" }); } catch (error) {}
+    try { await fetch(`https://bodhsetu-backend.onrender.com/api/user/update-name/?email=${encodeURIComponent(userEmail)}&new_name=${encodeURIComponent(tempName)}`, { method: "POST" }); } catch (error) {}
   };
 
   const handleImageUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]; if (!file) return;
     const formData = new FormData(); formData.append("file", file);
     try {
-      const response = await fetch("http://localhost:8000/api/upload-profile/", { method: "POST", body: formData });
+      const response = await fetch("https://bodhsetu-backend.onrender.com/api/upload-profile/", { method: "POST", body: formData });
       const data = await response.json(); if (data.image_url) setProfileImage(data.image_url);
     } catch (error) { alert("Upload failed"); }
-  };
-
-  const handleAdminNoteUpload = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (!uploadFile) return alert("Please select a PDF file");
-    setIsUploading(true);
-    const formData = new FormData();
-    formData.append("title", (e.currentTarget.elements.namedItem("title") as HTMLInputElement).value);
-    formData.append("subject", selectedCategory || "");
-    formData.append("category", selectedField || "");
-    formData.append("price", (e.currentTarget.elements.namedItem("price") as HTMLInputElement).value);
-    formData.append("file", uploadFile);
-
-    try {
-      const res = await fetch("http://localhost:8000/api/admin/upload-note/", { method: "POST", body: formData });
-      const data = await res.json();
-      if(data.note) { setSubjectNotes([...subjectNotes, data.note]); setShowUploadModal(false); setUploadFile(null); alert("Uploaded Successfully! ✅"); }
-      else alert(data.error || "Upload failed");
-    } catch(err) { alert("Error connecting to server"); }
-    setIsUploading(false);
-  };
-
-  const handleDeleteNote = async (noteId: number) => {
-    if(confirm("Are you sure you want to delete this PDF?")) {
-      try {
-        await fetch(`http://localhost:8000/api/admin/delete-note/${noteId}`, { method: "DELETE" });
-        setSubjectNotes(subjectNotes.filter(n => n.id !== noteId));
-      } catch(err) {}
-    }
   };
 
   const handleAdminBookUpload = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!bookUploadFile || !bookThumbnailFile) return alert("Please select both PDF and Thumbnail image");
-    
     setIsUploading(true);
     const formData = new FormData();
-    
-    const target = e.target as typeof e.target & {
-      title: { value: string };
-      category: { value: string };
-      price: { value: string };
-    };
-
-    formData.append("title", target.title.value);
-    formData.append("category", target.category.value);
-    formData.append("price", target.price.value);
-    formData.append("thumbnail", bookThumbnailFile);
+    const target = e.target as typeof e.target & { title: { value: string }; category: { value: string }; price: { value: string }; };
+    formData.append("title", target.title.value); formData.append("category", target.category.value);
+    formData.append("price", target.price.value); formData.append("thumbnail", bookThumbnailFile);
     formData.append("file", bookUploadFile);
 
     try {
-      const res = await fetch("http://localhost:8000/api/admin/upload-book/", { 
-        method: "POST", 
-        body: formData 
-      });
-      
+      const res = await fetch("https://bodhsetu-backend.onrender.com/api/admin/upload-book/", { method: "POST", body: formData });
       const data = await res.json();
-      
       if(data.book) { 
-        setAllBooks(prev => [...prev, data.book]); 
-        setShowBookUploadModal(false); 
-        setBookUploadFile(null); 
-        setBookThumbnailFile(null); 
-        alert("Book Uploaded Successfully! ✅"); 
-      } else {
-        alert(data.error || "Upload failed");
-      }
-    } catch(err) { 
-      console.error(err);
-      alert("Error connecting to server"); 
-    } finally {
-      setIsUploading(false);
-    }
+        setAllBooks(prev => [...prev, data.book]); setShowBookUploadModal(false); 
+        setBookUploadFile(null); setBookThumbnailFile(null); alert("Book Uploaded Successfully! ✅"); 
+      } else { alert(data.error || "Upload failed"); }
+    } catch(err) { alert("Error connecting to server"); } finally { setIsUploading(false); }
   };
 
   const handleDeleteBook = async (bookId: number) => {
     if(confirm("Are you sure you want to delete this Book?")) {
       try {
-        await fetch(`http://localhost:8000/api/admin/delete-book/${bookId}`, { method: "DELETE" });
+        await fetch(`https://bodhsetu-backend.onrender.com/api/admin/delete-book/${bookId}`, { method: "DELETE" });
         setAllBooks(allBooks.filter(b => b.id !== bookId));
       } catch(err) {}
     }
@@ -357,65 +233,6 @@ export default function DashboardPage() {
 
   const renderMainContent = () => {
     if (activeTab === "notes") {
-      if (selectedCategory && selectedField) {
-        return (
-          <div className="animate-fade-in w-full transition-all duration-300">
-            <div className="flex justify-between items-center mb-6">
-               <div className="flex items-center gap-4">
-                 <button onClick={() => setSelectedField(null)} className="w-10 h-10 bg-white rounded-full flex items-center justify-center shadow-sm text-gray-600 hover:text-purple-700 hover:shadow-md transition-all font-bold">←</button>
-                 <div>
-                   <p className="text-xs font-bold text-gray-400">{selectedCategory} /</p>
-                   <h3 className="text-xl md:text-2xl font-extrabold text-gray-900">{selectedField} Notes</h3>
-                 </div>
-               </div>
-               
-               {isAdmin && (
-                 <button onClick={() => setShowUploadModal(true)} className="bg-purple-600 text-white px-4 py-2 rounded-xl text-sm font-bold shadow-md hover:bg-purple-700 transition-all flex items-center gap-2">
-                   <span>+</span> Upload PDF
-                 </button>
-               )}
-            </div>
-
-            {subjectNotes.length > 0 ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
-                {subjectNotes.map((note, index) => {
-                  const isUnlocked = isAdmin || subscription.plan.includes("Premium") || unlockedSingleNotes.includes(note.title);
-                  
-                  return (
-                    <div key={index} className="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm hover:shadow-md transition-all flex flex-col h-full">
-                      <div className="w-full h-40 bg-gray-50 rounded-xl mb-3 overflow-hidden relative border border-gray-200">
-                        <div className="absolute inset-0 z-10 cursor-pointer"></div>
-                        <iframe src={`${note.file_path}#toolbar=0&navpanes=0&scrollbar=0&view=FitH`} className="w-full h-[600px] pointer-events-none -mt-12" title={note.title} />
-                        <div className="absolute top-2 right-2 bg-red-600 text-white text-[10px] font-extrabold px-2 py-0.5 rounded shadow-sm z-20">PDF</div>
-                      </div>
-                      <h4 className="font-extrabold text-gray-900 mb-1 line-clamp-2 text-sm">{note.title}</h4>
-                      <p className="text-[10px] font-bold text-gray-400 mb-3">{note.file_size}</p>
-                      <div className="mt-auto pt-4 border-t border-gray-50 flex items-center justify-between">
-                        {isUnlocked ? (
-                          <button type="button" onClick={() => handleRealDownload(note)} className="bg-purple-100 text-purple-700 px-4 py-2 rounded-lg text-xs font-extrabold hover:bg-purple-200 transition-all shadow-sm flex items-center gap-2">
-                            ⬇️ Download
-                          </button>
-                        ) : (
-                          // === FIX: onClick updated to handleCheckout ===
-                          <button onClick={() => { if(!isLoggedIn) setShowLoginModal(true); else handleCheckout(note.title, note.price || 49, "note"); }} className="bg-orange-500 text-white px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 hover:bg-orange-600 transition-all shadow-sm">🔒 Buy for ₹{note.price || 49}</button>
-                        )}
-                        {isAdmin && (
-                          <button onClick={() => handleDeleteNote(note.id)} className="text-red-500 hover:text-red-700 text-sm font-bold ml-4">🗑️</button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="bg-white rounded-3xl border border-dashed border-gray-300 p-10 text-center">
-                <span className="text-4xl mb-3 block">📭</span><h4 className="font-extrabold text-gray-900 mb-1">No Notes Available</h4>
-              </div>
-            )}
-          </div>
-        )
-      }
-
       if (selectedCategory === "Engineering") {
         return (
           <div className="animate-fade-in w-full transition-all duration-300">
@@ -424,12 +241,24 @@ export default function DashboardPage() {
                <h3 className="text-xl md:text-2xl font-extrabold text-gray-900">Engineering Fields</h3>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
-              {["Computer Science (CSE)", "Computer Science (CSE-DS)", "Computer Science (CSE-AIML)", "Mechanical Engineering", "Civil Engineering", "Electronics (ECE)", "Information Tech (IT)", "Electrical (EE)"].map((field) => (
-                <div key={field} onClick={() => setSelectedField(field)} className="bg-white p-6 rounded-2xl text-center border border-gray-100 shadow-sm hover:shadow-md hover:border-purple-200 transition-all cursor-pointer group flex flex-col items-center justify-center">
-                  <div className="text-3xl mb-3 group-hover:scale-110 transition-transform text-blue-600">⚙️</div>
-                  <h4 className="text-sm font-extrabold text-gray-800">{field}</h4>
-                </div>
-              ))}
+              {["Computer Science (CSE)", "Computer Science (CSE-DS)", "Computer Science (CSE-AIML)", "Mechanical Engineering", "Civil Engineering", "Electronics (ECE)", "Information Tech (IT)", "Electrical (EE)"].map((field) => {
+                let branchSlug = "cse";
+                if (field.includes("CSE-DS")) branchSlug = "cse-ds";
+                else if (field.includes("CSE-AIML")) branchSlug = "cse-aiml";
+                else if (field.includes("CSE")) branchSlug = "cse";
+                else if (field.includes("Mechanical")) branchSlug = "me";
+                else if (field.includes("Civil")) branchSlug = "ce";
+                else if (field.includes("ECE")) branchSlug = "ece";
+                else if (field.includes("IT")) branchSlug = "it";
+                else if (field.includes("Electrical")) branchSlug = "ee";
+
+                return (
+                  <div key={field} onClick={() => router.push(`/notes/${branchSlug}`)} className="bg-white p-6 rounded-2xl text-center border border-gray-100 shadow-sm hover:shadow-md hover:border-purple-200 transition-all cursor-pointer group flex flex-col items-center justify-center">
+                    <div className="text-3xl mb-3 group-hover:scale-110 transition-transform text-blue-600">⚙️</div>
+                    <h4 className="text-sm font-extrabold text-gray-800">{field}</h4>
+                  </div>
+                )
+              })}
             </div>
           </div>
         )
@@ -441,11 +270,10 @@ export default function DashboardPage() {
             <h3 className="text-xl md:text-2xl font-extrabold text-gray-900">Explore All Handwritten Notes</h3>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
-            <div onClick={() => { setSelectedCategory('Computer Science') }} className="bg-purple-50 p-6 flex flex-col items-center justify-center rounded-2xl text-center border border-purple-100 hover:shadow-md transition-all cursor-pointer group">
+            <div onClick={() => router.push('/notes/cse')} className="bg-purple-50 p-6 flex flex-col items-center justify-center rounded-2xl text-center border border-purple-100 hover:shadow-md transition-all cursor-pointer group">
               <div className="text-4xl mb-3 group-hover:scale-110 transition-transform text-purple-600">💻</div>
               <p className="text-sm font-bold text-purple-900">Computer Science</p>
             </div>
-            
             <div onClick={() => { setSelectedCategory('Engineering') }} className="bg-blue-50 p-6 flex flex-col items-center justify-center rounded-2xl text-center border border-blue-100 hover:shadow-md transition-all cursor-pointer group">
               <div className="text-4xl mb-3 group-hover:scale-110 transition-transform text-blue-600">⚙️</div>
               <p className="text-sm font-bold text-blue-900">Engineering</p>
@@ -460,11 +288,8 @@ export default function DashboardPage() {
         <div className="animate-fade-in w-full transition-all duration-300">
           <div className="flex justify-between items-center mb-6">
             <h3 className="text-xl md:text-2xl font-extrabold text-gray-900">Top Books Library</h3>
-            
             {isAdmin && (
-               <button onClick={() => setShowBookUploadModal(true)} className="bg-blue-600 text-white px-4 py-2 rounded-xl text-sm font-bold shadow-md hover:bg-blue-700 transition-all flex items-center gap-2">
-                 <span>+</span> Upload Book
-               </button>
+               <button onClick={() => setShowBookUploadModal(true)} className="bg-blue-600 text-white px-4 py-2 rounded-xl text-sm font-bold shadow-md hover:bg-blue-700 transition-all flex items-center gap-2"><span>+</span> Upload Book</button>
             )}
           </div>
           
@@ -481,23 +306,14 @@ export default function DashboardPage() {
                         <h4 className="font-extrabold text-sm md:text-base leading-tight text-white drop-shadow-md line-clamp-2">{book.title}</h4>
                       </div>
                     </div>
-
                     <div className="p-3 bg-white flex flex-col gap-2">
                       {isUnlocked ? (
-                        <button type="button" onClick={() => handleRealDownload(book, "Book PDF")} className="w-full bg-blue-50 text-blue-700 text-center py-2 rounded-lg text-xs font-extrabold hover:bg-blue-100 transition-all shadow-sm flex items-center justify-center">
-                          ⬇️ Read / Download
-                        </button>
+                        <button type="button" onClick={() => handleRealDownload(book, "Book PDF")} className="w-full bg-blue-50 text-blue-700 text-center py-2 rounded-lg text-xs font-extrabold hover:bg-blue-100 transition-all shadow-sm flex items-center justify-center">⬇️ Read / Download</button>
                       ) : (
-                        // === FIX: onClick updated to handleCheckout ===
-                        <button onClick={() => { if(!isLoggedIn) setShowLoginModal(true); else handleCheckout(book.title, book.price || 99, "book"); }} className="w-full bg-orange-500 text-white py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1 hover:bg-orange-600 transition-all shadow-sm">
-                          🔒 Buy for ₹{book.price || 99}
-                        </button>
+                        <button onClick={() => { if(!isLoggedIn) setShowLoginModal(true); else handleCheckout(book.title, book.price || 99, "book"); }} className="w-full bg-orange-500 text-white py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1 hover:bg-orange-600 transition-all shadow-sm">🔒 Buy for ₹{book.price || 99}</button>
                       )}
-                      
                       {isAdmin && (
-                        <button onClick={() => handleDeleteBook(book.id)} className="w-full text-red-500 hover:text-white hover:bg-red-500 text-[10px] font-bold py-1.5 rounded-md transition-colors border border-red-100">
-                          🗑️ Delete Book
-                        </button>
+                        <button onClick={() => handleDeleteBook(book.id)} className="w-full text-red-500 hover:text-white hover:bg-red-500 text-[10px] font-bold py-1.5 rounded-md transition-colors border border-red-100">🗑️ Delete Book</button>
                       )}
                     </div>
                   </div>
@@ -506,8 +322,7 @@ export default function DashboardPage() {
             </div>
           ) : (
             <div className="bg-white rounded-3xl border border-dashed border-gray-300 p-10 text-center mt-6">
-              <span className="text-4xl mb-3 block">📚</span>
-              <h4 className="font-extrabold text-gray-900 mb-1">Library is Empty</h4>
+              <span className="text-4xl mb-3 block">📚</span><h4 className="font-extrabold text-gray-900 mb-1">Library is Empty</h4>
               <p className="text-sm text-gray-500 font-medium">Digital books will be added soon by the Admin.</p>
             </div>
           )}
@@ -541,7 +356,6 @@ export default function DashboardPage() {
       <aside className={`fixed xl:relative z-40 bg-white flex flex-col h-full flex-shrink-0 shadow-[4px_0_24px_rgba(0,0,0,0.05)] transition-transform duration-300 ${isSidebarOpen ? 'w-72 translate-x-0' : 'w-72 -translate-x-full xl:w-20 xl:translate-x-0'}`}>
         <button onClick={() => setIsSidebarOpen(!isSidebarOpen)} className="hidden xl:flex absolute -right-3 top-8 w-6 h-6 bg-white border border-gray-200 rounded-full items-center justify-center shadow-md text-gray-500 hover:text-purple-600 transition-colors z-30">{isSidebarOpen ? '◀' : '▶'}</button>
         <button onClick={() => setIsSidebarOpen(false)} className="xl:hidden absolute right-4 top-6 text-gray-400 hover:text-gray-800 text-xl font-bold">✕</button>
-
         <div className={`h-20 flex items-center border-b border-gray-50 ${isSidebarOpen ? 'px-8 gap-3' : 'justify-center'}`}>
           <div className="w-10 h-10 bg-gradient-to-br from-purple-600 to-indigo-700 text-white rounded-xl flex items-center justify-center font-bold text-xl shadow-lg flex-shrink-0 cursor-pointer" onClick={() => {setActiveTab('dashboard'); setSelectedCategory(null); setSelectedField(null);}}>📖</div>
           {isSidebarOpen && (
@@ -588,11 +402,14 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-6 flex-1 justify-end">
-            <div className="relative w-full max-w-md hidden md:block">
-              <span className="absolute left-4 top-2.5 text-gray-400">🔍</span>
-              <input type="text" placeholder={`Search ${activeTab}...`} className="w-full bg-white border border-gray-200 rounded-full px-5 py-2.5 pl-11 outline-none focus:border-purple-400 focus:ring-4 focus:ring-purple-50 transition-all text-sm text-gray-700 shadow-sm" />
+          <div className="flex items-center gap-4 lg:gap-6 flex-1 justify-end">
+            
+            {/* ✨ FIX: Search Bar - अब यह मोबाइल स्क्रीन पर भी बहुत स्लीक दिखेगा */}
+            <div className="relative w-full max-w-[130px] sm:max-w-xs lg:max-w-sm mr-2 md:mr-0">
+              <span className="absolute left-2.5 md:left-3.5 top-2 md:top-2.5 text-gray-400 text-xs md:text-sm">🔍</span>
+              <input type="text" placeholder="Search..." className="w-full bg-gray-50 border border-gray-200 rounded-full px-3 py-1.5 md:px-4 md:py-2.5 pl-8 md:pl-10 outline-none focus:border-purple-400 focus:bg-white focus:ring-4 focus:ring-purple-50 transition-all text-xs md:text-sm text-gray-800 shadow-sm" />
             </div>
+
             {isLoggedIn ? (
               <div className="flex items-center gap-4">
                 <div onClick={() => setIsRightSidebarOpen(!isRightSidebarOpen)} className="flex items-center gap-3 cursor-pointer hover:opacity-80 transition bg-white xl:bg-transparent p-1 xl:p-0 rounded-full xl:rounded-none shadow-sm xl:shadow-none">
@@ -622,9 +439,19 @@ export default function DashboardPage() {
 
             <div className={`fixed top-0 right-0 h-full z-50 w-[85%] sm:w-[360px] xl:w-[320px] flex-shrink-0 bg-[#F4F7FE] shadow-2xl xl:shadow-[-4px_0_24px_rgba(0,0,0,0.05)] p-5 sm:p-6 overflow-y-auto scrollbar-hide transition-transform duration-300 flex flex-col gap-4 ${isRightSidebarOpen ? 'translate-x-0' : 'translate-x-full'}`}>
               
-              <div className="bg-white rounded-3xl border border-gray-100 shadow-[0_2px_15px_rgba(0,0,0,0.02)] p-5 relative">
+              {/* ✨ FIX: Sidebar Hide Button (बड़ा लाल बटन) */}
+              <div className="flex justify-between items-center mb-2 border-b border-gray-100 pb-3">
+                 <h2 className="text-xl font-extrabold text-gray-800">My Account</h2>
+                 <button 
+                   onClick={() => setIsRightSidebarOpen(false)} 
+                   className="bg-red-50 text-red-600 border border-red-100 px-3 py-1.5 rounded-lg flex items-center gap-1 hover:bg-red-500 hover:text-white transition-all shadow-sm font-bold text-sm">
+                   <span>✕</span>
+                 </button>
+              </div>
+
+              <div className="bg-white rounded-3xl border border-gray-100 shadow-[0_2px_15px_rgba(0,0,0,0.02)] p-5 relative mt-2">
                 <input type="file" accept="image/*" className="hidden" ref={fileInputRef} onChange={handleImageUpload} />
-                <div className="flex items-center gap-4 mb-4 relative mt-6">
+                <div className="flex items-center gap-4 mb-4 relative mt-2">
                   <div onClick={() => fileInputRef.current?.click()} className="w-14 h-14 bg-[#7638ff] text-white rounded-full flex items-center justify-center text-3xl font-bold shadow-md cursor-pointer relative group flex-shrink-0">
                     {profileImage ? <img src={profileImage} alt="Profile" className="w-full h-full object-cover rounded-full" /> : userName.charAt(0).toUpperCase()}
                   </div>
@@ -667,7 +494,6 @@ export default function DashboardPage() {
                     <li className="flex items-center gap-2">✓ Download Unlimited PDFs</li>
                     <li className="flex items-center gap-2">✓ Access Top Books Library</li>
                   </ul>
-                  {/* === FIX: onClick updated to handleCheckout === */}
                   <button onClick={() => handleCheckout("BodhSetu Premium Subscription", 2000, "premium")} className="w-full bg-white text-purple-700 font-bold py-2.5 rounded-xl shadow-sm hover:bg-gray-50 transition-colors text-sm z-10 relative mt-auto">Get Premium Now →</button>
                   <div className="absolute right-[-10px] top-[30%] text-[80px] opacity-20 rotate-12 pointer-events-none">👑</div>
               </div>
@@ -718,44 +544,13 @@ export default function DashboardPage() {
             </div>
             
             <div className="space-y-3 mb-4">
-              <button onClick={() => { window.location.href = "http://localhost:8000/api/auth/google/login"; }} className="w-full flex items-center justify-center gap-3 border border-gray-300 p-3 rounded-xl hover:bg-gray-50 font-bold text-sm md:text-base text-gray-700 transition">
+              <button onClick={() => { window.location.href = "https://bodhsetu-backend.onrender.com/api/auth/google/login"; }} className="w-full flex items-center justify-center gap-3 border border-gray-300 p-3 rounded-xl hover:bg-gray-50 font-bold text-sm md:text-base text-gray-700 transition">
                 <img src="https://www.svgrepo.com/show/475656/google-color.svg" className="w-5 h-5" alt="Google" /> Continue with Google
               </button>
-              <button onClick={() => { window.location.href = "http://localhost:8000/api/auth/facebook/login"; }} className="w-full flex items-center justify-center gap-3 bg-[#1877F2] text-white p-3 rounded-xl hover:bg-[#166fe5] font-bold text-sm md:text-base transition">
+              <button onClick={() => { window.location.href = "https://bodhsetu-backend.onrender.com/api/auth/facebook/login"; }} className="w-full flex items-center justify-center gap-3 bg-[#1877F2] text-white p-3 rounded-xl hover:bg-[#166fe5] font-bold text-sm md:text-base transition">
                 <img src="https://www.svgrepo.com/show/475647/facebook-color.svg" className="w-5 h-5 filter brightness-0 invert" alt="Facebook" /> Continue with Facebook
               </button>
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* ======= ADMIN NOTE UPLOAD MODAL ======= */}
-      {showUploadModal && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white p-6 md:p-8 rounded-3xl shadow-2xl max-w-md w-full relative">
-            <button onClick={() => setShowUploadModal(false)} className="absolute top-4 right-4 text-gray-400 hover:text-gray-900 font-bold text-xl">✕</button>
-            <h2 className="text-2xl font-extrabold text-gray-900 mb-1">Upload New PDF Note</h2>
-            
-            <form onSubmit={handleAdminNoteUpload} className="space-y-4">
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">PDF Title</label>
-                <input name="title" required type="text" placeholder="e.g. Unit 1" className="w-full border border-gray-200 rounded-xl p-3 outline-none focus:border-purple-500 text-sm font-bold text-gray-800" />
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Price (₹)</label>
-                <input name="price" required type="number" min="0" defaultValue="49" className="w-full border border-gray-200 rounded-xl p-3 outline-none focus:border-purple-500 text-sm font-bold text-gray-800" />
-              </div>
-              <div className="border-2 border-dashed border-gray-300 rounded-xl p-6 text-center hover:bg-gray-50 transition-colors">
-                <input type="file" accept="application/pdf" required onChange={(e) => setUploadFile(e.target.files?.[0] || null)} className="hidden" id="pdfUpload" />
-                <label htmlFor="pdfUpload" className="cursor-pointer flex flex-col items-center">
-                  <span className="text-4xl mb-2">📄</span>
-                  <span className="text-sm font-extrabold text-purple-600">{uploadFile ? uploadFile.name : "Select PDF File"}</span>
-                </label>
-              </div>
-              <button type="submit" disabled={isUploading} className="w-full bg-purple-700 text-white font-bold p-3 rounded-xl hover:bg-purple-800 transition shadow-md">
-                {isUploading ? "Uploading..." : "Upload Note"}
-              </button>
-            </form>
           </div>
         </div>
       )}

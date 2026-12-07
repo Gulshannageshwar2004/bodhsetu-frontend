@@ -1,260 +1,292 @@
 "use client";
-import React, { useState, useRef } from 'react';
 
-export default function NotesPage() {
-  // === States & Refs ===
-  const [showLogin, setShowLogin] = useState(false);
-  const [isLoggedIn, setIsLoggedIn] = useState(false);
-  const [isProfileOpen, setIsProfileOpen] = useState(false);
-  const [profileImage, setProfileImage] = useState<string | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+import { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
 
-  // === Functions ===
-  const handleLogin = () => {
-    setIsLoggedIn(true);
-    setShowLogin(false);
-  };
+export default function NotesPage({ params }: { params: { branch: string, type: string } }) {
+  const router = useRouter();
+  
+  // 1. URL से Branch और Type (free/premium) निकाल रहे हैं
+  const branchName = params.branch.toUpperCase();
+  const isPremium = params.type === "premium";
 
-  const handleLogout = () => {
-    setIsLoggedIn(false);
-    setIsProfileOpen(false);
-    setProfileImage(null); // लॉगआउट पर फोटो भी क्लियर कर दें
-  };
+  // 2. ADMIN CHECK
+  const [userEmail, setUserEmail] = useState<string | null>(null);
+  
+  useEffect(() => {
+    // LocalStorage से लॉगिन हुए यूज़र का ईमेल निकालें (जो page.tsx में सेव होता है)
+    const email = localStorage.getItem("bodhsetu_user_email");
+    if (email) setUserEmail(email);
+  }, []);
 
-  const handleImageUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
+  const isAdmin = userEmail === "gulasanak094@gmail.com";
 
+  // 3. Database State Variables
+  const [notes, setNotes] = useState<any[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+
+  // 4. Modal States (Upload के लिए)
+  const [showUploadModal, setShowUploadModal] = useState(false);
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [isUploading, setIsUploading] = useState(false);
+
+  // === A. Backend से असली नोट्स लाना (GET API) ===
+  useEffect(() => {
+    const fetchNotes = async () => {
+      try {
+        // आपके main.py का नया API Endpoint
+        const response = await fetch(`https://bodhsetu-backend.onrender.com/api/branch-notes/${params.branch}/${params.type}`);
+        const data = await response.json();
+        
+        if (!data.error && Array.isArray(data)) {
+          setNotes(data);
+        } else {
+          setNotes([]);
+        }
+      } catch (error) {
+        console.error("Failed to fetch notes:", error);
+      } finally {
+        setIsLoading(false);
+      }
+    };
+
+    fetchNotes();
+  }, [params.branch, params.type]);
+
+  // === B. Admin Upload Logic (POST API) ===
+  const handleAdminNoteUpload = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!uploadFile) return alert("Please select a PDF file");
+    
+    setIsUploading(true);
+    
+    // Form डेटा तैयार करना
     const formData = new FormData();
-    formData.append("file", file);
+    const title = (e.currentTarget.elements.namedItem("title") as HTMLInputElement).value;
+    const pages = (e.currentTarget.elements.namedItem("pages") as HTMLInputElement).value;
+    
+    // ध्यान दें: हम यहाँ पुरानी वाली Upload API यूज़ कर रहे हैं जो File हैंडल कर सकती है
+    formData.append("title", title);
+    formData.append("subject", params.branch); // Branch name
+    formData.append("category", params.type); // free या premium
+    formData.append("price", isPremium ? "49" : "0");
+    formData.append("file", uploadFile);
 
     try {
-      // FastAPI बैकएंड पर फोटो भेजना
-      const response = await fetch("http://localhost:8000/api/upload-profile/", {
-        method: "POST",
-        body: formData,
+      const res = await fetch("https://bodhsetu-backend.onrender.com/api/admin/upload-note/", { 
+        method: "POST", 
+        body: formData 
       });
-      const data = await response.json();
-      if (data.image_url) {
-        setProfileImage(data.image_url); // बैकएंड से मिली फोटो स्क्रीन पर सेट करना
+      const data = await res.json();
+      
+      if(data.note) { 
+        // नया नोट ग्रिड में ऐड करें
+        setNotes(prev => [...prev, data.note]); 
+        setShowUploadModal(false); 
+        setUploadFile(null); 
+        alert("Uploaded Successfully! ✅"); 
       }
-    } catch (error) {
-      console.error("Upload failed", error);
-      alert("फोटो अपलोड नहीं हो पाई। क्या आपका FastAPI बैकएंड चालू है?");
+      else alert(data.error || "Upload failed");
+    } catch(err) { 
+      alert("Error connecting to server"); 
+    }
+    setIsUploading(false);
+  };
+
+  // === C. Admin Delete Logic (DELETE API) ===
+  const handleDelete = async (id: number) => {
+    if (confirm("Are you sure you want to delete this PDF?")) {
+      try {
+        const response = await fetch(`https://bodhsetu-backend.onrender.com/api/admin/delete-note/${id}`, {
+            method: "DELETE"
+        });
+        const data = await response.json();
+        
+        if (!data.error) {
+            setNotes(notes.filter(note => note.id !== id));
+            alert(`Admin: Note deleted successfully!`);
+        } else {
+            alert(data.error);
+        }
+      } catch (err) {
+        alert("Failed to delete note.");
+      }
+    }
+  };
+
+  // === D. User Action (Download / Razorpay) ===
+  const handleUserAction = (note: any) => {
+    if (!userEmail) {
+        alert("Please Login from the main dashboard first!");
+        router.push("/");
+        return;
+    }
+
+    if (isPremium) {
+        // यहाँ आप अपना Razorpay Checkout फंक्शन कॉल करेंगे
+        alert(`Razorpay Payment for ₹${note.price || 49} will open here.`);
+    } else {
+        // फ्री पीडीएफ सीधा ओपन करें
+        window.open(note.file_path || "#", "_blank");
     }
   };
 
   return (
-    <div className="min-h-screen bg-gray-50 text-gray-900 font-sans relative">
-      
-      {/* Navbar */}
-      <nav className="flex justify-between items-center px-8 py-4 bg-white shadow-sm sticky top-0 z-40">
-        <div className="flex items-center space-x-3">
-          <div className="w-10 h-10 bg-purple-700 text-white rounded flex items-center justify-center font-bold text-xl shadow-md">
-            B
-          </div>
-          <div className="flex flex-col">
-            <h1 className="text-2xl font-bold text-purple-900 tracking-tight leading-none">BodhSetu</h1>
-            <span className="text-[10px] text-gray-500 font-medium">Notes | Books | Learn | Grow</span>
-          </div>
-        </div>
+    <div className="min-h-screen bg-gray-50 p-6 md:p-12">
+      <div className="max-w-7xl mx-auto">
         
-        <div className="hidden md:flex space-x-8 font-semibold text-gray-600">
-          <a href="#" className="hover:text-purple-700 transition">Home</a>
-          <a href="#" className="text-purple-700 transition font-bold border-b-2 border-purple-700 pb-1">Notes</a>
-          <a href="#" className="hover:text-purple-700 transition">Books</a>
-          <a href="#" className="hover:text-purple-700 transition">Subscription</a>
-        </div>
-        
-        <div className="flex space-x-4 relative">
-          {isLoggedIn ? (
-            // === LOGGED IN PROFILE SECTION ===
-            <div>
-              <div 
-                onClick={() => setIsProfileOpen(!isProfileOpen)}
-                className="w-10 h-10 bg-gradient-to-r from-purple-600 to-indigo-600 text-white rounded-full flex items-center justify-center font-bold text-lg shadow-md cursor-pointer hover:opacity-90 transition border-2 border-purple-100 overflow-hidden"
-              >
-                {profileImage ? <img src={profileImage} alt="Profile" className="w-full h-full object-cover" /> : "G"}
-              </div>
-
-              {/* Profile Dropdown */}
-              {isProfileOpen && (
-                <div className="absolute right-0 mt-4 w-64 bg-white rounded-2xl shadow-xl border border-gray-100 py-4 z-50 transition-all">
-                  
-                  {/* छिपी हुई फाइल इनपुट (Upload के लिए) */}
-                  <input 
-                    type="file" 
-                    accept="image/*" 
-                    className="hidden" 
-                    ref={fileInputRef} 
-                    onChange={handleImageUpload} 
-                  />
-
-                  <div className="px-5 pb-4 border-b border-gray-50 flex flex-col items-center text-center">
-                    <div 
-                      onClick={() => fileInputRef.current?.click()}
-                      className="w-20 h-20 bg-gradient-to-r from-purple-600 to-indigo-600 text-white rounded-full flex items-center justify-center font-bold text-2xl mb-3 relative group cursor-pointer overflow-hidden shadow-md"
-                    >
-                      {profileImage ? <img src={profileImage} alt="Profile" className="w-full h-full object-cover" /> : "G"}
-                      <div className="absolute inset-0 bg-black/50 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                        <span className="text-[10px] font-bold text-white flex flex-col items-center">
-                          <span className="text-lg">📷</span> Upload
-                        </span>
-                      </div>
-                    </div>
-                    <p className="font-extrabold text-gray-900 text-lg">Gulshan Kumar</p>
-                    <p className="text-xs text-gray-500 font-medium">gulshan@example.com</p>
-                  </div>
-                  
-                  <div className="px-3 pt-3">
-                    <button onClick={handleLogout} className="w-full flex items-center justify-center gap-2 px-3 py-2 hover:bg-red-50 text-red-600 rounded-xl text-sm font-bold transition-colors">
-                      🚪 Logout
-                    </button>
-                  </div>
-                </div>
-              )}
+        {/* Header Section */}
+        <div className="flex flex-col md:flex-row justify-between items-start md:items-center bg-white p-6 rounded-2xl shadow-sm border border-gray-100 mb-8 gap-4">
+          <div>
+            <div className="flex items-center gap-3 mb-2">
+                <button onClick={() => router.back()} className="w-8 h-8 bg-gray-100 rounded-full flex items-center justify-center font-bold text-gray-600 hover:bg-gray-200 transition">
+                    ←
+                </button>
+                <h1 className="text-3xl font-extrabold text-gray-900 flex items-center gap-3">
+                    {branchName} Notes
+                </h1>
             </div>
-          ) : (
-            // === LOGGED OUT BUTTONS ===
-            <>
-              <button 
-                onClick={() => setShowLogin(true)} 
-                className="px-5 py-2 text-purple-700 border-2 border-purple-700 rounded-lg hover:bg-purple-50 font-bold transition"
-              >
-                Login
-              </button>
-              <button className="px-5 py-2 bg-purple-700 text-white rounded-lg hover:bg-purple-800 font-bold shadow-md transition">
-                Get Premium
-              </button>
-            </>
+            
+            <div className="flex items-center gap-3">
+                <span className={`text-sm px-3 py-1 rounded-full font-bold ${isPremium ? 'bg-indigo-100 text-indigo-700' : 'bg-green-100 text-green-700'}`}>
+                {isPremium ? "👑 Premium" : "🆓 Free"}
+                </span>
+                <p className="text-gray-500 font-medium">
+                {isPremium ? "Deep research, 300+ pages detailed study material." : "Short summaries and quick revision notes."}
+                </p>
+            </div>
+          </div>
+
+          {/* सिर्फ Admin (आपको) दिखने वाला Upload Button */}
+          {isAdmin && (
+            <button 
+              onClick={() => setShowUploadModal(true)}
+              className="bg-gray-900 text-white px-6 py-3 rounded-xl font-semibold shadow-lg hover:bg-gray-800 transition flex items-center gap-2"
+            >
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"></path></svg>
+              Upload New PDF
+            </button>
           )}
         </div>
-      </nav>
 
-      {/* Hero Section */}
-      <main className="flex flex-col items-center justify-center text-center mt-16 px-4">
-        <h2 className="text-4xl md:text-5xl font-extrabold text-purple-900 mb-4 leading-tight">
-          Handwritten Notes & <br className="hidden md:block"/> Curated Books Library
-        </h2>
-        <p className="text-lg text-gray-600 mb-8 font-medium">
-          Study Better • Read Deeper • Grow Together
-        </p>
-        
-        {/* Search Bar */}
-        <div className="flex w-full max-w-2xl bg-white rounded-lg shadow-md overflow-hidden border border-gray-200">
-          <input 
-            type="text" 
-            placeholder="Search notes, books, subjects..." 
-            className="w-full px-6 py-4 outline-none text-gray-700 text-base"
-          />
-          <button className="px-8 bg-purple-700 text-white font-bold hover:bg-purple-800 transition flex items-center justify-center">
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
-          </button>
-        </div>
-      </main>
+        {/* Loading State */}
+        {isLoading ? (
+            <div className="flex justify-center items-center py-20">
+                <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-purple-700"></div>
+            </div>
+        ) : (
+            <>
+                {/* Notes Grid */}
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                {notes.map((note) => (
+                    <div key={note.id} className="bg-white rounded-2xl p-6 shadow-sm border border-gray-200 hover:shadow-md transition flex flex-col justify-between h-full">
+                    
+                    <div>
+                        <div className="flex justify-between items-start mb-4">
+                        <div className="p-3 bg-red-50 text-red-500 rounded-lg">
+                            <svg className="w-8 h-8" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M4 4a2 2 0 012-2h4.586A2 2 0 0112 2.586L15.414 6A2 2 0 0116 7.414V16a2 2 0 01-2 2H6a2 2 0 01-2-2V4zm2 6a1 1 0 011-1h6a1 1 0 110 2H7a1 1 0 01-1-1zm1 3a1 1 0 100 2h6a1 1 0 100-2H7z" clipRule="evenodd"></path></svg>
+                        </div>
+                        <span className="text-xs font-bold text-gray-400 bg-gray-100 px-2 py-1 rounded">PDF</span>
+                        </div>
+                        
+                        <h3 className="text-lg font-bold text-gray-800 mb-2 line-clamp-2">{note.title}</h3>
+                        <div className="flex gap-4 text-sm text-gray-500 font-medium mb-6">
+                        <span>📄 {note.pages || 0} Pages</span>
+                        <span>💾 {note.file_size || "Unknown"}</span>
+                        </div>
+                    </div>
 
-      {/* Explore Notes Section */}
-      <section className="mt-20 px-8 max-w-6xl mx-auto">
-        <div className="flex justify-between items-center mb-6">
-          <h3 className="text-2xl font-bold text-gray-800 border-b-2 border-purple-200 pb-1">Explore Handwritten Notes</h3>
-          <a href="#" className="text-purple-600 font-semibold hover:underline text-sm">View All →</a>
-        </div>
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-          <div className="bg-purple-50 p-6 rounded-xl border border-purple-100 hover:shadow-md transition-all cursor-pointer flex flex-col items-center text-center">
-            <div className="w-12 h-12 bg-purple-100 text-purple-600 rounded-full flex items-center justify-center mb-3 text-2xl">💻</div>
-            <p className="font-bold text-gray-800 text-sm">Computer Science</p>
-          </div>
-          <div className="bg-blue-50 p-6 rounded-xl border border-blue-100 hover:shadow-md transition-all cursor-pointer flex flex-col items-center text-center">
-            <div className="w-12 h-12 bg-blue-100 text-blue-600 rounded-full flex items-center justify-center mb-3 text-2xl">🤖</div>
-            <p className="font-bold text-gray-800 text-sm">AI & ML</p>
-          </div>
-          <div className="bg-orange-50 p-6 rounded-xl border border-orange-100 hover:shadow-md transition-all cursor-pointer flex flex-col items-center text-center">
-            <div className="w-12 h-12 bg-orange-100 text-orange-600 rounded-full flex items-center justify-center mb-3 text-2xl">⚙️</div>
-            <p className="font-bold text-gray-800 text-sm">Engineering</p>
-          </div>
-          <div className="bg-red-50 p-6 rounded-xl border border-red-100 hover:shadow-md transition-all cursor-pointer flex flex-col items-center text-center">
-            <div className="w-12 h-12 bg-red-100 text-red-600 rounded-full flex items-center justify-center mb-3 text-2xl">➗</div>
-            <p className="font-bold text-gray-800 text-sm">Mathematics</p>
-          </div>
-          <div className="bg-indigo-50 p-6 rounded-xl border border-indigo-100 hover:shadow-md transition-all cursor-pointer flex flex-col items-center text-center">
-            <div className="w-12 h-12 bg-indigo-100 text-indigo-600 rounded-full flex items-center justify-center mb-3 text-2xl">🔬</div>
-            <p className="font-bold text-gray-800 text-sm">Science</p>
-          </div>
-        </div>
-      </section>
+                    <div className="flex flex-col gap-3 mt-auto">
+                        {/* User Action Button */}
+                        {isPremium ? (
+                        <button 
+                            onClick={() => handleUserAction(note)}
+                            className="w-full bg-indigo-600 text-white font-bold py-3 rounded-xl hover:bg-indigo-700 transition"
+                        >
+                            Get Subscription (₹{note.price || 49})
+                        </button>
+                        ) : (
+                        <button 
+                            onClick={() => handleUserAction(note)}
+                            className="w-full bg-blue-50 text-blue-600 font-bold py-3 rounded-xl border border-blue-200 hover:bg-blue-100 transition"
+                        >
+                            Download Free PDF
+                        </button>
+                        )}
 
-      {/* Top Books Section */}
-      <section className="mt-16 px-8 max-w-6xl mx-auto mb-20">
-        <div className="flex justify-between items-center mb-6">
-          <h3 className="text-2xl font-bold text-gray-800 border-b-2 border-orange-200 pb-1">Top Books Library</h3>
-          <a href="#" className="text-orange-600 font-semibold hover:underline text-sm">View All →</a>
-        </div>
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-          <div className="bg-yellow-50 p-6 rounded-xl border border-yellow-200 hover:shadow-md transition-all cursor-pointer flex flex-col items-center text-center">
-            <p className="font-bold text-gray-900 mt-2 text-sm leading-snug">Jeene<br/>Ki Kala</p>
-          </div>
-          <div className="bg-rose-50 p-6 rounded-xl border border-rose-200 hover:shadow-md transition-all cursor-pointer flex flex-col items-center text-center">
-            <div className="w-10 h-10 bg-rose-100 text-rose-500 rounded-full flex items-center justify-center mb-2 text-xl">❤️</div>
-            <p className="font-bold text-gray-900 text-sm leading-snug">Love &<br/>Relationships</p>
-          </div>
-          <div className="bg-pink-50 p-6 rounded-xl border border-pink-200 hover:shadow-md transition-all cursor-pointer flex flex-col items-center text-center">
-            <div className="w-10 h-10 bg-pink-100 text-pink-500 rounded-full flex items-center justify-center mb-2 text-xl">💔</div>
-            <p className="font-bold text-gray-900 text-sm leading-snug">Heartbreak<br/>& Healing</p>
-          </div>
-          <div className="bg-teal-50 p-6 rounded-xl border border-teal-200 hover:shadow-md transition-all cursor-pointer flex flex-col items-center text-center">
-            <div className="w-10 h-10 bg-teal-100 text-teal-600 rounded-full flex items-center justify-center mb-2 text-xl">🧠</div>
-            <p className="font-bold text-gray-900 text-sm leading-snug">Psychology<br/>of Mind</p>
-          </div>
-          <div className="bg-green-50 p-6 rounded-xl border border-green-200 hover:shadow-md transition-all cursor-pointer flex flex-col items-center text-center">
-            <div className="w-10 h-10 bg-green-100 text-green-600 rounded-full flex items-center justify-center mb-2 text-xl">🌱</div>
-            <p className="font-bold text-gray-900 text-sm leading-snug">Self<br/>Improvement</p>
-          </div>
-        </div>
-      </section>
+                        {/* सिर्फ Admin (आपको) दिखने वाला Delete Button */}
+                        {isAdmin && (
+                        <button 
+                            onClick={() => handleDelete(note.id)}
+                            className="w-full text-red-500 font-semibold py-2 rounded-xl border border-red-100 bg-red-50 hover:bg-red-100 transition mt-2 flex items-center justify-center gap-2"
+                        >
+                            <span>🗑️</span> Delete Note
+                        </button>
+                        )}
+                    </div>
 
-      {/* Login Popup Modal */}
-      {showLogin && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 transition-opacity backdrop-blur-sm">
-          <div className="bg-white p-8 rounded-2xl shadow-2xl max-w-md w-full relative">
-            <button 
-              onClick={() => setShowLogin(false)} 
-              className="absolute top-4 right-4 text-gray-400 hover:text-gray-700 font-bold text-xl"
-            >
-              ✕
-            </button>
-            <div className="text-center mb-6">
-              <h2 className="text-2xl font-bold text-gray-900 mb-1">Login to Continue</h2>
-              <p className="text-sm text-gray-500">Create an account to access premium notes & books</p>
+                    </div>
+                ))}
+                </div>
+
+                {/* Empty State */}
+                {notes.length === 0 && (
+                <div className="text-center py-20 bg-white rounded-2xl border border-dashed border-gray-300">
+                    <span className="text-5xl block mb-4 opacity-50">📭</span>
+                    <h3 className="text-xl font-bold text-gray-700 mb-2">No notes uploaded yet.</h3>
+                    <p className="text-sm text-gray-400 font-medium">
+                        {isAdmin ? "Click the 'Upload New PDF' button to add study material." : "Admin is still preparing notes for this section. Check back soon!"}
+                    </p>
+                </div>
+                )}
+            </>
+        )}
+
+        {/* ======= ADMIN UPLOAD MODAL ======= */}
+        {showUploadModal && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white p-6 md:p-8 rounded-3xl shadow-2xl max-w-md w-full relative">
+            <button onClick={() => setShowUploadModal(false)} className="absolute top-4 right-4 text-gray-400 hover:text-gray-900 font-bold text-xl">✕</button>
+            
+            <div className="mb-6">
+                <span className={`inline-block px-3 py-1 rounded-full text-xs font-bold mb-2 ${isPremium ? 'bg-indigo-100 text-indigo-700' : 'bg-green-100 text-green-700'}`}>
+                    {isPremium ? "Premium Section" : "Free Section"}
+                </span>
+                <h2 className="text-2xl font-extrabold text-gray-900 mb-1">Upload {branchName} PDF</h2>
             </div>
             
-            <div className="space-y-3">
-              <button onClick={handleLogin} className="w-full flex items-center justify-center gap-3 border border-gray-300 p-3 rounded-lg hover:bg-gray-50 font-semibold text-gray-700 transition">
-                <img src="https://www.svgrepo.com/show/475656/google-color.svg" className="w-5 h-5" alt="Google" />
-                Continue with Google
+            <form onSubmit={handleAdminNoteUpload} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">PDF Title</label>
+                <input name="title" required type="text" placeholder="e.g. Unit 1: Compiler Design" className="w-full border border-gray-200 rounded-xl p-3 outline-none focus:border-purple-500 text-sm font-bold text-gray-800" />
+              </div>
+              
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Total Pages (approx)</label>
+                <input name="pages" required type="number" min="1" placeholder="e.g. 45" className="w-full border border-gray-200 rounded-xl p-3 outline-none focus:border-purple-500 text-sm font-bold text-gray-800" />
+              </div>
+
+              <div className="border-2 border-dashed border-gray-300 rounded-xl p-6 text-center hover:bg-gray-50 transition-colors">
+                <input type="file" accept="application/pdf" required onChange={(e) => setUploadFile(e.target.files?.[0] || null)} className="hidden" id="pdfUpload" />
+                <label htmlFor="pdfUpload" className="cursor-pointer flex flex-col items-center">
+                  <span className="text-4xl mb-2">📄</span>
+                  <span className="text-sm font-extrabold text-purple-600 line-clamp-1">{uploadFile ? uploadFile.name : "Select PDF File"}</span>
+                </label>
+              </div>
+
+              <button type="submit" disabled={isUploading} className="w-full bg-gray-900 text-white font-bold p-3 rounded-xl hover:bg-gray-800 transition shadow-md flex items-center justify-center gap-2">
+                {isUploading ? (
+                    <span className="animate-pulse">Uploading to Database...</span>
+                ) : (
+                    <><span>🚀</span> Upload and Publish</>
+                )}
               </button>
-              <button onClick={handleLogin} className="w-full flex items-center justify-center gap-3 bg-blue-600 text-white p-3 rounded-lg hover:bg-blue-700 font-semibold transition">
-                <img src="https://www.svgrepo.com/show/475647/facebook-color.svg" className="w-5 h-5 filter brightness-0 invert" alt="Facebook" />
-                Continue with Facebook
-              </button>
-            </div>
-            
-            <div className="mt-6 flex items-center justify-between text-gray-400">
-              <span className="border-b w-1/4"></span>
-              <span className="text-xs uppercase">or</span>
-              <span className="border-b w-1/4"></span>
-            </div>
-            
-            <button className="w-full mt-4 text-purple-600 font-semibold hover:underline text-sm">
-              Login with Email
-            </button>
-            
-            <p className="text-center text-gray-500 text-xs mt-8">
-              New User? <a href="#" className="text-purple-600 font-semibold hover:underline">Create Account</a>
-            </p>
+            </form>
           </div>
         </div>
       )}
 
+      </div>
     </div>
-  );
+  ); 
 }
