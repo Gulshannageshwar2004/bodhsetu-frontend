@@ -13,7 +13,7 @@ interface NoteItem {
   pages?: number;
   price?: number;
   file_size?: string;
-  pdf_link?: string;
+  pdf_link?: string | null;
   file_path?: string;
   thumbnail_path?: string;
 }
@@ -29,6 +29,8 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
   const isPremium = params.type.toLowerCase() === "premium";
 
   const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [authToken, setAuthToken] = useState<string | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [hasFullSubscription, setHasFullSubscription] = useState(false);
   const [unlockedTitles, setUnlockedTitles] = useState<string[]>([]);
 
@@ -39,13 +41,12 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
   const [thumbnailFile, setThumbnailFile] = useState<File | null>(null);
   const [isUploading, setIsUploading] = useState(false);
 
-  const isAdmin = userEmail?.toLowerCase() === "gulasanak094@gmail.com";
-
   useEffect(() => {
-    const email = localStorage.getItem("bodhsetu_user_email");
-    if (email) {
-      setUserEmail(email);
-      fetch(`${API_BASE}/api/user/profile/?email=${encodeURIComponent(email)}`)
+    const savedEmail = localStorage.getItem("bodhsetu_user_email");
+    const savedToken = localStorage.getItem("bodhsetu_auth_token");
+
+    const loadUserProfile = (emailToLoad: string) => {
+      fetch(`${API_BASE}/api/user/profile/?email=${encodeURIComponent(emailToLoad)}`)
         .then((res) => res.json())
         .then((data) => {
           if (!data.error) {
@@ -58,11 +59,42 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
               : [];
             const unlocked = items
               .filter((item) => item?.unlocked && item?.title)
-              .map((item) => item.title as string);
+              .map((item) => (item.title as string).trim().toLowerCase());
             setUnlockedTitles(unlocked);
           }
         })
         .catch(() => {});
+    };
+
+    if (savedToken) {
+      setAuthToken(savedToken);
+      fetch(`${API_BASE}/api/auth/me`, {
+        headers: { Authorization: `Bearer ${savedToken}` },
+      })
+        .then((res) => res.json())
+        .then((authData) => {
+          if (authData?.authenticated && authData?.email) {
+            setIsAdmin(Boolean(authData.is_admin));
+            setUserEmail(authData.email);
+            loadUserProfile(authData.email);
+          } else {
+            setIsAdmin(false);
+            if (savedEmail) {
+              setUserEmail(savedEmail);
+              loadUserProfile(savedEmail);
+            }
+          }
+        })
+        .catch(() => {
+          setIsAdmin(false);
+          if (savedEmail) {
+            setUserEmail(savedEmail);
+            loadUserProfile(savedEmail);
+          }
+        });
+    } else if (savedEmail) {
+      setUserEmail(savedEmail);
+      loadUserProfile(savedEmail);
     }
   }, []);
 
@@ -91,6 +123,11 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
     e.preventDefault();
     if (!uploadFile) return alert("Please select a PDF file");
 
+    const token = authToken || localStorage.getItem("bodhsetu_auth_token");
+    if (!token) {
+      return alert("Session expired. Please Logout and Login again from Dashboard.");
+    }
+
     setIsUploading(true);
 
     const formData = new FormData();
@@ -116,6 +153,7 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
     try {
       const res = await fetch(`${API_BASE}/api/branch-notes/upload/`, {
         method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
         body: formData,
       });
       const data = await res.json();
@@ -138,10 +176,18 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
 
   const handleDelete = async (id: number) => {
     if (confirm("Are you sure you want to delete this PDF?")) {
+      const token = authToken || localStorage.getItem("bodhsetu_auth_token");
+      if (!token) {
+        return alert("Session expired. Please Logout and Login again from Dashboard.");
+      }
+
       try {
         const response = await fetch(
           `${API_BASE}/api/branch-notes/${id}?admin_email=${encodeURIComponent(userEmail || "")}`,
-          { method: "DELETE" }
+          {
+            method: "DELETE",
+            headers: { Authorization: `Bearer ${token}` },
+          }
         );
         const data = await response.json();
 
@@ -158,8 +204,17 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
   };
 
   const recordAndOpenPdf = async (note: NoteItem) => {
-    const fileUrl = note.pdf_link || note.file_path;
-    if (!fileUrl) return alert("PDF link not available.");
+    const token = authToken || localStorage.getItem("bodhsetu_auth_token") || "";
+
+    if (isPremium && !token) {
+      alert("Security update: Please Logout and Login again from Dashboard to open Premium PDFs.");
+      router.push("/");
+      return;
+    }
+
+    const fileUrl = isPremium
+      ? `${API_BASE}/api/branch-notes/download/${note.id}?token=${encodeURIComponent(token)}`
+      : note.pdf_link || note.file_path || `${API_BASE}/api/branch-notes/download/${note.id}`;
 
     if (userEmail) {
       const fileTitle = note.title.endsWith(".pdf") ? note.title : `${note.title}.pdf`;
@@ -180,7 +235,8 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
 
   const isNoteUnlocked = (note: NoteItem) => {
     if (!isPremium) return true;
-    return isAdmin || hasFullSubscription || unlockedTitles.includes(note.title);
+    const normalizedTitle = (note.title || "").trim().toLowerCase();
+    return isAdmin || hasFullSubscription || unlockedTitles.includes(normalizedTitle);
   };
 
   const handleUserAction = (note: NoteItem) => {
@@ -283,13 +339,14 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
               {notes.map((note) => {
                 const unlocked = isNoteUnlocked(note);
                 const notePrice = note.price && note.price > 0 ? note.price : 49;
+                const freePreviewUrl = note.pdf_link || note.file_path;
 
                 return (
                   <div
                     key={note.id}
                     className="group bg-white rounded-2xl p-4 shadow-sm border border-gray-200 flex flex-col h-full hover:shadow-md transition"
                   >
-                    {/* Cover Thumbnail / PDF Preview / Locked Cover */}
+                    {/* Cover Thumbnail / Free PDF Preview / Premium Card */}
                     <div
                       onClick={() => handleUserAction(note)}
                       className="w-full h-44 bg-gray-50 rounded-xl mb-4 overflow-hidden relative border border-gray-100 cursor-pointer"
@@ -316,11 +373,11 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
                             {isPremium && !unlocked ? `₹${notePrice}` : "PDF"}
                           </div>
                         </>
-                      ) : unlocked ? (
+                      ) : !isPremium && freePreviewUrl ? (
                         <>
                           <div className="absolute inset-0 z-10"></div>
                           <iframe
-                            src={`${note.pdf_link || note.file_path}#toolbar=0&navpanes=0&scrollbar=0&view=FitH`}
+                            src={`${freePreviewUrl}#toolbar=0&navpanes=0&scrollbar=0&view=FitH`}
                             className="w-full h-[600px] pointer-events-none -mt-12"
                             title={note.title}
                           />
@@ -330,7 +387,7 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
                         </>
                       ) : (
                         <div className="w-full h-full bg-gradient-to-br from-indigo-50 to-purple-100 flex flex-col items-center justify-center p-4 text-center">
-                          <span className="text-3xl mb-1.5">🔒</span>
+                          <span className="text-3xl mb-1.5">{unlocked ? "📄" : "🔒"}</span>
                           <span className="text-xs font-extrabold text-indigo-900">
                             Full Premium Notes
                           </span>
@@ -340,11 +397,11 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
                             </span>
                           ) : (
                             <span className="text-[11px] font-bold text-indigo-600 mt-1">
-                              Click to Unlock for ₹{notePrice}
+                              {unlocked ? "Click to Open PDF" : `Click to Unlock for ₹${notePrice}`}
                             </span>
                           )}
                           <div className="absolute top-2 right-2 bg-indigo-600 text-white text-[10px] font-extrabold px-2 py-0.5 rounded shadow-sm">
-                            ₹{notePrice}
+                            {unlocked ? "PDF" : `₹${notePrice}`}
                           </div>
                         </div>
                       )}

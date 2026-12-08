@@ -4,6 +4,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import TrendingBooksSection from '../components/TrendingBooksSection';
 
+const API_BASE = "https://bodhsetu-backend.onrender.com";
+
 export default function DashboardPage() {
   const router = useRouter(); 
   const [isNotesExpanded, setIsNotesExpanded] = useState(true);
@@ -16,8 +18,8 @@ export default function DashboardPage() {
   const [showLoginModal, setShowLoginModal] = useState(false);
   
   const [userEmail, setUserEmail] = useState<string | null>(null);
-  
-  const isAdmin = userEmail === "gulasanak094@gmail.com";
+  const [authToken, setAuthToken] = useState<string | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
   
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [selectedField, setSelectedField] = useState<string | null>(null);
@@ -53,7 +55,7 @@ export default function DashboardPage() {
     const fileTitle = item.title.endsWith(".pdf") ? item.title : `${item.title}.pdf`;
     const fileSize = item.file_size || type;
     try {
-      await fetch("https://bodhsetu-backend.onrender.com/api/user/record-download/", {
+      await fetch(`${API_BASE}/api/user/record-download/`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "Accept": "application/json" },
         body: JSON.stringify({ email: userEmail, title: fileTitle, size: fileSize, type: type })
@@ -88,7 +90,7 @@ export default function DashboardPage() {
     if (!res) { alert("Razorpay SDK failed to load."); return; }
 
     try {
-      const orderResponse = await fetch(`https://bodhsetu-backend.onrender.com/api/payment/create-order/?email=${encodeURIComponent(userEmail)}&amount=${amount}`, { method: "POST" });
+      const orderResponse = await fetch(`${API_BASE}/api/payment/create-order/?email=${encodeURIComponent(userEmail)}&amount=${amount}`, { method: "POST" });
       const orderData = await orderResponse.json();
       if (orderData.error) { alert("Could not create order: " + orderData.error); return; }
 
@@ -100,7 +102,7 @@ export default function DashboardPage() {
         description: `Unlock ${title}`,
         order_id: orderData.order_id,
         handler: async function (response: any) {
-          const verifyRes = await fetch("https://bodhsetu-backend.onrender.com/api/payment/verify/", {
+          const verifyRes = await fetch(`${API_BASE}/api/payment/verify/`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -134,16 +136,45 @@ export default function DashboardPage() {
     const urlParams = new URLSearchParams(window.location.search);
     const loginStatus = urlParams.get("login");
     const emailParam = urlParams.get("email");
+    const tokenParam = urlParams.get("token");
+
     if (loginStatus === "success" && emailParam) {
       localStorage.setItem("bodhsetu_user_email", emailParam);
+      if (tokenParam) {
+        localStorage.setItem("bodhsetu_auth_token", tokenParam);
+        setAuthToken(tokenParam);
+      }
       setUserEmail(emailParam);
-      setIsLoggedIn(true); setIsRightSidebarOpen(true); 
+      setIsLoggedIn(true);
+      setIsRightSidebarOpen(true); 
       window.history.replaceState({}, document.title, window.location.pathname);
     } else {
       const savedEmail = localStorage.getItem("bodhsetu_user_email");
-      if (savedEmail) { setUserEmail(savedEmail); setIsLoggedIn(true); }
+      const savedToken = localStorage.getItem("bodhsetu_auth_token");
+      if (savedEmail) {
+        setUserEmail(savedEmail);
+        setIsLoggedIn(true);
+      }
+      if (savedToken) {
+        setAuthToken(savedToken);
+      }
     }
   }, []);
+
+  useEffect(() => {
+    if (!authToken) {
+      setIsAdmin(false);
+      return;
+    }
+    fetch(`${API_BASE}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${authToken}` },
+    })
+      .then((res) => res.json())
+      .then((data) => {
+        setIsAdmin(Boolean(data?.authenticated && data?.is_admin));
+      })
+      .catch(() => setIsAdmin(false));
+  }, [authToken]);
 
   useEffect(() => {
     if (isLoggedIn && userEmail) fetchUserProfile(userEmail);
@@ -151,7 +182,7 @@ export default function DashboardPage() {
 
   const fetchUserProfile = async (email: string) => {
     try {
-      const response = await fetch(`https://bodhsetu-backend.onrender.com/api/user/profile/?email=${encodeURIComponent(email)}`);
+      const response = await fetch(`${API_BASE}/api/user/profile/?email=${encodeURIComponent(email)}`);
       const data = await response.json();
       if (!data.error) {
         setUserName(data.name); setTempName(data.name);
@@ -165,7 +196,7 @@ export default function DashboardPage() {
 
   useEffect(() => {
     if (activeTab === "dashboard" || activeTab === "books") {
-      fetch(`https://bodhsetu-backend.onrender.com/api/books/all`)
+      fetch(`${API_BASE}/api/books/all`)
         .then(res => res.json())
         .then(data => { if (Array.isArray(data)) setAllBooks(data); })
         .catch(err => console.error(err));
@@ -183,22 +214,32 @@ export default function DashboardPage() {
 
   const handleLogout = () => {
     localStorage.removeItem("bodhsetu_user_email");
-    setUserEmail(null); setIsLoggedIn(false); setIsRightSidebarOpen(false); setProfileImage(null); 
-    setUserName("Guest User"); setActiveTab("dashboard"); setSelectedCategory(null); setSelectedField(null);
-    setUserStats({ downloads: 0, reviews: 0, points: 0 }); setPurchasedNotes([]);
+    localStorage.removeItem("bodhsetu_auth_token");
+    setUserEmail(null);
+    setAuthToken(null);
+    setIsAdmin(false);
+    setIsLoggedIn(false);
+    setIsRightSidebarOpen(false);
+    setProfileImage(null); 
+    setUserName("Guest User");
+    setActiveTab("dashboard");
+    setSelectedCategory(null);
+    setSelectedField(null);
+    setUserStats({ downloads: 0, reviews: 0, points: 0 });
+    setPurchasedNotes([]);
   };
 
   const saveName = async () => {
     setUserName(tempName); setIsEditingName(false);
     if (!userEmail) return;
-    try { await fetch(`https://bodhsetu-backend.onrender.com/api/user/update-name/?email=${encodeURIComponent(userEmail)}&new_name=${encodeURIComponent(tempName)}`, { method: "POST" }); } catch (error) {}
+    try { await fetch(`${API_BASE}/api/user/update-name/?email=${encodeURIComponent(userEmail)}&new_name=${encodeURIComponent(tempName)}`, { method: "POST" }); } catch (error) {}
   };
 
   const handleImageUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]; if (!file) return;
     const formData = new FormData(); formData.append("file", file);
     try {
-      const response = await fetch("https://bodhsetu-backend.onrender.com/api/upload-profile/", { method: "POST", body: formData });
+      const response = await fetch(`${API_BASE}/api/upload-profile/`, { method: "POST", body: formData });
       const data = await response.json(); if (data.image_url) setProfileImage(data.image_url);
     } catch (error) { alert("Upload failed"); }
   };
@@ -206,6 +247,9 @@ export default function DashboardPage() {
   const handleAdminBookUpload = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!bookUploadFile || !bookThumbnailFile) return alert("Please select both PDF and Thumbnail image");
+    const token = authToken || localStorage.getItem("bodhsetu_auth_token");
+    if (!token) return alert("Session expired. Please Logout and Login again.");
+
     setIsUploading(true);
     const formData = new FormData();
     const target = e.target as typeof e.target & { title: { value: string }; category: { value: string }; price: { value: string }; };
@@ -217,7 +261,11 @@ export default function DashboardPage() {
     formData.append("file", bookUploadFile);
 
     try {
-      const res = await fetch("https://bodhsetu-backend.onrender.com/api/admin/upload-book/", { method: "POST", body: formData });
+      const res = await fetch(`${API_BASE}/api/admin/upload-book/`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        body: formData,
+      });
       const data = await res.json();
       if (data.book) {
         setAllBooks(prev => [...prev, data.book]);
@@ -237,10 +285,16 @@ export default function DashboardPage() {
 
   const handleDeleteBook = async (bookId: number) => {
     if (confirm("Are you sure you want to delete this Book?")) {
+      const token = authToken || localStorage.getItem("bodhsetu_auth_token");
+      if (!token) return alert("Session expired. Please Logout and Login again.");
+
       try {
         const res = await fetch(
-          `https://bodhsetu-backend.onrender.com/api/admin/delete-book/${bookId}?admin_email=${encodeURIComponent(userEmail || "")}`,
-          { method: "DELETE" }
+          `${API_BASE}/api/admin/delete-book/${bookId}?admin_email=${encodeURIComponent(userEmail || "")}`,
+          {
+            method: "DELETE",
+            headers: { Authorization: `Bearer ${token}` },
+          }
         );
         if (res.ok) {
           setAllBooks(allBooks.filter(b => b.id !== bookId));
@@ -432,8 +486,6 @@ export default function DashboardPage() {
           </div>
 
           <div className="flex items-center gap-4 lg:gap-6 flex-1 justify-end">
-            
-            {/* ✨ FIX: Search Bar - अब यह मोबाइल स्क्रीन पर भी बहुत स्लीक दिखेगा */}
             <div className="relative w-full max-w-[130px] sm:max-w-xs lg:max-w-sm mr-2 md:mr-0">
               <span className="absolute left-2.5 md:left-3.5 top-2 md:top-2.5 text-gray-400 text-xs md:text-sm">🔍</span>
               <input type="text" placeholder="Search..." className="w-full bg-gray-50 border border-gray-200 rounded-full px-3 py-1.5 md:px-4 md:py-2.5 pl-8 md:pl-10 outline-none focus:border-purple-400 focus:bg-white focus:ring-4 focus:ring-purple-50 transition-all text-xs md:text-sm text-gray-800 shadow-sm" />
@@ -467,8 +519,6 @@ export default function DashboardPage() {
             {isRightSidebarOpen && ( <div className="fixed inset-0 bg-black/40 z-40 xl:hidden backdrop-blur-sm transition-opacity" onClick={() => setIsRightSidebarOpen(false)} /> )}
 
             <div className={`fixed top-0 right-0 h-full z-50 w-[85%] sm:w-[360px] xl:w-[320px] flex-shrink-0 bg-[#F4F7FE] shadow-2xl xl:shadow-[-4px_0_24px_rgba(0,0,0,0.05)] p-5 sm:p-6 overflow-y-auto scrollbar-hide transition-transform duration-300 flex flex-col gap-4 ${isRightSidebarOpen ? 'translate-x-0' : 'translate-x-full'}`}>
-              
-              {/* ✨ FIX: Sidebar Hide Button (बड़ा लाल बटन) */}
               <div className="flex justify-between items-center mb-2 border-b border-gray-100 pb-3">
                  <h2 className="text-xl font-extrabold text-gray-800">My Account</h2>
                  <button 
@@ -573,10 +623,10 @@ export default function DashboardPage() {
             </div>
             
             <div className="space-y-3 mb-4">
-              <button onClick={() => { window.location.href = "https://bodhsetu-backend.onrender.com/api/auth/google/login"; }} className="w-full flex items-center justify-center gap-3 border border-gray-300 p-3 rounded-xl hover:bg-gray-50 font-bold text-sm md:text-base text-gray-700 transition">
+              <button onClick={() => { window.location.href = `${API_BASE}/api/auth/google/login`; }} className="w-full flex items-center justify-center gap-3 border border-gray-300 p-3 rounded-xl hover:bg-gray-50 font-bold text-sm md:text-base text-gray-700 transition">
                 <img src="https://www.svgrepo.com/show/475656/google-color.svg" className="w-5 h-5" alt="Google" /> Continue with Google
               </button>
-              <button onClick={() => { window.location.href = "https://bodhsetu-backend.onrender.com/api/auth/facebook/login"; }} className="w-full flex items-center justify-center gap-3 bg-[#1877F2] text-white p-3 rounded-xl hover:bg-[#166fe5] font-bold text-sm md:text-base transition">
+              <button onClick={() => { window.location.href = `${API_BASE}/api/auth/facebook/login`; }} className="w-full flex items-center justify-center gap-3 bg-[#1877F2] text-white p-3 rounded-xl hover:bg-[#166fe5] font-bold text-sm md:text-base transition">
                 <img src="https://www.svgrepo.com/show/475647/facebook-color.svg" className="w-5 h-5 filter brightness-0 invert" alt="Facebook" /> Continue with Facebook
               </button>
             </div>
