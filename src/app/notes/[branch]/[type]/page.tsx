@@ -1,32 +1,75 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 
-export default function NotesPage({ params }: { params: { branch: string, type: string } }) {
+const API_BASE = "https://bodhsetu-backend.onrender.com";
+
+interface NoteItem {
+  id: number;
+  title: string;
+  branch?: string;
+  is_premium?: boolean;
+  pages?: number;
+  price?: number;
+  file_size?: string;
+  pdf_link?: string;
+  file_path?: string;
+}
+
+interface PurchasedItem {
+  title?: string;
+  unlocked?: boolean;
+}
+
+export default function NotesPage({ params }: { params: { branch: string; type: string } }) {
   const router = useRouter();
   const branchName = params.branch.toUpperCase();
-  const isPremium = params.type === "premium";
+  const isPremium = params.type.toLowerCase() === "premium";
 
   const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [hasFullSubscription, setHasFullSubscription] = useState(false);
+  const [unlockedTitles, setUnlockedTitles] = useState<string[]>([]);
 
-  useEffect(() => {
-    const email = localStorage.getItem("bodhsetu_user_email");
-    if (email) setUserEmail(email);
-  }, []);
-
-  const isAdmin = userEmail === "gulasanak094@gmail.com";
-
-  const [notes, setNotes] = useState<any[]>([]);
+  const [notes, setNotes] = useState<NoteItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [isUploading, setIsUploading] = useState(false);
 
+  const isAdmin = userEmail?.toLowerCase() === "gulasanak094@gmail.com";
+
+  useEffect(() => {
+    const email = localStorage.getItem("bodhsetu_user_email");
+    if (email) {
+      setUserEmail(email);
+      fetch(`${API_BASE}/api/user/profile/?email=${encodeURIComponent(email)}`)
+        .then((res) => res.json())
+        .then((data) => {
+          if (!data.error) {
+            const plan = data?.subscription?.plan || "";
+            setHasFullSubscription(
+              Boolean(data?.is_premium) || plan.toLowerCase().includes("premium")
+            );
+            const items: PurchasedItem[] = Array.isArray(data?.purchased_notes)
+              ? data.purchased_notes
+              : [];
+            const unlocked = items
+              .filter((item) => item?.unlocked && item?.title)
+              .map((item) => item.title as string);
+            setUnlockedTitles(unlocked);
+          }
+        })
+        .catch(() => {});
+    }
+  }, []);
+
   useEffect(() => {
     const fetchNotes = async () => {
       try {
-        const response = await fetch(`http://localhost:8000/api/branch-notes/${params.branch}/${params.type}`);
+        const response = await fetch(
+          `${API_BASE}/api/branch-notes/${params.branch}/${params.type}`
+        );
         const data = await response.json();
         if (!data.error && Array.isArray(data)) {
           setNotes(data);
@@ -49,197 +92,385 @@ export default function NotesPage({ params }: { params: { branch: string, type: 
     setIsUploading(true);
 
     const formData = new FormData();
-    const title = (e.currentTarget.elements.namedItem("title") as HTMLInputElement).value;
-    const priceInput = e.currentTarget.elements.namedItem("price") as HTMLInputElement;
-    const price = priceInput ? priceInput.value : "49";
+    const titleInput = e.currentTarget.elements.namedItem("title") as HTMLInputElement;
+    const pagesInput = e.currentTarget.elements.namedItem("pages") as HTMLInputElement | null;
+    const priceInput = e.currentTarget.elements.namedItem("price") as HTMLInputElement | null;
+
+    const title = titleInput.value.trim();
+    const pages = pagesInput?.value || "0";
+    const price = isPremium ? priceInput?.value || "49" : "0";
 
     formData.append("title", title);
     formData.append("branch", params.branch);
     formData.append("note_type", params.type);
-    formData.append("pages", "0"); 
-    formData.append("admin_email", userEmail || ""); 
+    formData.append("pages", pages);
+    formData.append("price", price);
+    formData.append("admin_email", userEmail || "");
     formData.append("file", uploadFile);
 
     try {
-      const res = await fetch("http://localhost:8000/api/branch-notes/upload/", {
+      const res = await fetch(`${API_BASE}/api/branch-notes/upload/`, {
         method: "POST",
-        body: formData
+        body: formData,
       });
       const data = await res.json();
 
-      if(data.id || data.title) {
-        setNotes(prev => [...prev, { ...data, price }]);
+      if (res.ok && (data.id || data.title)) {
+        setNotes((prev) => [...prev, { ...data, price: Number(data.price ?? price) }]);
         setShowUploadModal(false);
         setUploadFile(null);
         alert("Uploaded Successfully! ✅");
+      } else {
+        alert(data.error || data.detail || "Upload failed");
       }
-      else alert(data.error || "Upload failed");
-    } catch(err) {
-      alert("Error connecting to server");
+    } catch {
+      alert("Error connecting to server. Render backend wake-up ho raha hoga, 10 sec baad dobara try karo.");
+    } finally {
+      setIsUploading(false);
     }
-    setIsUploading(false);
   };
 
   const handleDelete = async (id: number) => {
     if (confirm("Are you sure you want to delete this PDF?")) {
       try {
-        const response = await fetch(`http://localhost:8000/api/branch-notes/${id}?admin_email=${userEmail}`, {
-            method: "DELETE"
-        });
+        const response = await fetch(
+          `${API_BASE}/api/branch-notes/${id}?admin_email=${encodeURIComponent(userEmail || "")}`,
+          { method: "DELETE" }
+        );
         const data = await response.json();
 
-        if (!data.error) {
-            setNotes(notes.filter(note => note.id !== id));
-            alert(`Admin: Note deleted successfully!`);
+        if (response.ok && !data.error) {
+          setNotes((prev) => prev.filter((note) => note.id !== id));
+          alert("Admin: Note deleted successfully!");
         } else {
-            alert(data.error);
+          alert(data.error || data.detail || "Delete failed");
         }
-      } catch (err) {
+      } catch {
         alert("Failed to delete note.");
       }
     }
   };
 
-  const handleUserAction = (note: any) => {
-    if (!userEmail) {
-        alert("Please Login from the main dashboard first!");
-        router.push("/");
-        return;
+  const recordAndOpenPdf = async (note: NoteItem) => {
+    const fileUrl = note.pdf_link || note.file_path;
+    if (!fileUrl) return alert("PDF link not available.");
+
+    if (userEmail) {
+      const fileTitle = note.title.endsWith(".pdf") ? note.title : `${note.title}.pdf`;
+      fetch(`${API_BASE}/api/user/record-download/`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({
+          email: userEmail,
+          title: fileTitle,
+          size: note.file_size || "PDF",
+          type: isPremium ? "Premium Note" : "Free Note",
+        }),
+      }).catch(() => {});
     }
 
-    if (isPremium) {
-        alert(`Razorpay Payment for ₹${note.price || 49} will open here.`);
-    } else {
-        window.open(note.pdf_link || note.file_path || "#", "_blank");
+    window.open(fileUrl, "_blank", "noopener,noreferrer");
+  };
+
+  const isNoteUnlocked = (note: NoteItem) => {
+    if (!isPremium) return true;
+    return isAdmin || hasFullSubscription || unlockedTitles.includes(note.title);
+  };
+
+  const handleUserAction = (note: NoteItem) => {
+    if (isNoteUnlocked(note)) {
+      recordAndOpenPdf(note);
+      return;
     }
+
+    if (!userEmail) {
+      alert("Please Login from the main dashboard first!");
+      router.push("/");
+      return;
+    }
+
+    const notePrice = note.price && note.price > 0 ? note.price : 49;
+    const query = new URLSearchParams({
+      type: "note",
+      title: note.title,
+      amount: String(notePrice),
+      email: userEmail,
+      returnUrl: `/notes/${params.branch}/premium`,
+    });
+    router.push(`/payment?${query.toString()}`);
   };
 
   return (
     <div className="min-h-screen bg-[#F4F7FE] p-4 md:p-8">
       <div className="max-w-6xl mx-auto">
-
-        {/* Compact Header Section */}
+        {/* Header Section */}
         <div className="flex flex-row justify-between items-center bg-white p-4 md:p-5 rounded-2xl shadow-sm border border-gray-100 mb-6 gap-2">
           <div className="flex items-center gap-3">
-              <button onClick={() => router.back()} className="w-8 h-8 bg-gray-100 rounded-full flex items-center justify-center font-bold text-gray-600 shrink-0 hover:bg-purple-100 hover:text-purple-700 transition">
-                  ←
-              </button>
-              <div>
-                  <div className="flex items-center gap-2">
-                      <h1 className="text-xl md:text-2xl font-extrabold text-gray-900 leading-none">
-                          {branchName} Notes
-                      </h1>
-                      <span className={`text-[10px] px-2 py-0.5 rounded-md font-bold shrink-0 ${isPremium ? 'bg-indigo-100 text-indigo-700' : 'bg-green-100 text-green-700'}`}>
-                          {isPremium ? "Premium" : "Free"}
-                      </span>
-                  </div>
-                  <p className="text-gray-500 text-xs mt-1 hidden sm:block">
-                      {isPremium ? "Detailed premium study material" : "Quick revision notes"}
-                  </p>
+            <button
+              onClick={() => router.back()}
+              className="w-8 h-8 bg-gray-100 rounded-full flex items-center justify-center font-bold text-gray-600 shrink-0 hover:bg-purple-100 hover:text-purple-700 transition"
+            >
+              ←
+            </button>
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="text-xl md:text-2xl font-extrabold text-gray-900 leading-none">
+                  {branchName} Notes
+                </h1>
+                <span
+                  className={`text-[10px] px-2 py-0.5 rounded-md font-bold shrink-0 ${
+                    isPremium
+                      ? "bg-indigo-100 text-indigo-700"
+                      : "bg-green-100 text-green-700"
+                  }`}
+                >
+                  {isPremium ? "Premium" : "Free"}
+                </span>
               </div>
+              <p className="text-gray-500 text-xs mt-1 hidden sm:block">
+                {isPremium
+                  ? "Full detailed 100–300+ pages exam-ready study material"
+                  : "Quick revision & short summary notes (Free)"}
+              </p>
+            </div>
           </div>
 
           {isAdmin && (
             <button
               onClick={() => setShowUploadModal(true)}
-              className="bg-purple-600 text-white px-4 py-2.5 rounded-xl text-sm font-bold shadow-sm flex items-center gap-2 shrink-0 hover:bg-purple-700 transition"
+              className="bg-purple-600 text-white px-4 py-2.5 rounded-xl text-sm font-bold shadow-sm flex items-center gap-2 shrink-0 hover:bg-purple-700 transition cursor-pointer"
             >
               <span className="text-lg leading-none">+</span> Upload
             </button>
           )}
         </div>
 
+        {/* Free Section → Premium Upgrade Banner */}
+        {!isPremium && (
+          <div className="mb-6 bg-gradient-to-r from-indigo-600 to-purple-700 text-white rounded-2xl p-4 md:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-sm">
+            <div>
+              <h2 className="font-extrabold text-sm md:text-base">
+                👑 Need Full Detailed 100–300+ Pages Handwritten Notes?
+              </h2>
+              <p className="text-xs text-indigo-100 mt-0.5">
+                Free section mein short/revision notes hain. Complete chapter-wise full PDFs Premium section mein milengi.
+              </p>
+            </div>
+            <button
+              onClick={() => router.push(`/notes/${params.branch}/premium`)}
+              className="bg-white text-indigo-700 font-extrabold text-xs px-4 py-2.5 rounded-xl hover:bg-indigo-50 transition shrink-0 cursor-pointer"
+            >
+              View Premium Notes →
+            </button>
+          </div>
+        )}
+
         {/* Loading State */}
         {isLoading ? (
-            <div className="flex justify-center items-center py-16">
-                <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-purple-700"></div>
-            </div>
+          <div className="flex justify-center items-center py-16">
+            <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-purple-700"></div>
+          </div>
         ) : (
-            <>
-                {/* Compact Notes Grid with PDF Preview */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
-                {notes.map((note) => (
-                    <div key={note.id} className="bg-white rounded-2xl p-4 shadow-sm border border-gray-200 flex flex-col h-full hover:shadow-md transition">
-                      
-                      {/* PDF Preview (Iframe) */}
-                      <div className="w-full h-40 bg-gray-50 rounded-xl mb-4 overflow-hidden relative border border-gray-100">
-                        <div className="absolute inset-0 z-10 cursor-pointer" onClick={() => handleUserAction(note)}></div>
-                        <iframe src={`${note.pdf_link || note.file_path}#toolbar=0&navpanes=0&scrollbar=0&view=FitH`} className="w-full h-[600px] pointer-events-none -mt-12" title={note.title} />
-                        <div className="absolute top-2 right-2 bg-red-500 text-white text-[10px] font-extrabold px-2 py-0.5 rounded shadow-sm z-20">PDF</div>
-                      </div>
+          <>
+            {/* Notes Grid */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
+              {notes.map((note) => {
+                const unlocked = isNoteUnlocked(note);
+                const notePrice = note.price && note.price > 0 ? note.price : 49;
 
-                      <h3 className="text-sm font-bold text-gray-800 mb-1 line-clamp-2 leading-tight">{note.title}</h3>
-                      <p className="text-xs text-gray-400 mb-4">{note.file_size || "MB"}</p>
-
-                      <div className="mt-auto space-y-2">
-                          {isPremium ? (
-                              <button onClick={() => handleUserAction(note)} className="w-full flex justify-between items-center bg-indigo-600 text-white py-2.5 px-4 rounded-xl text-xs font-bold hover:bg-indigo-700 transition">
-                                  <span>Buy PDF</span>
-                                  <span className="bg-white/20 px-2 py-0.5 rounded">₹{note.price || 49}</span>
-                              </button>
+                return (
+                  <div
+                    key={note.id}
+                    className="bg-white rounded-2xl p-4 shadow-sm border border-gray-200 flex flex-col h-full hover:shadow-md transition"
+                  >
+                    {/* PDF Preview / Locked Cover */}
+                    <div
+                      onClick={() => handleUserAction(note)}
+                      className="w-full h-40 bg-gray-50 rounded-xl mb-4 overflow-hidden relative border border-gray-100 cursor-pointer"
+                    >
+                      {unlocked ? (
+                        <>
+                          <div className="absolute inset-0 z-10"></div>
+                          <iframe
+                            src={`${note.pdf_link || note.file_path}#toolbar=0&navpanes=0&scrollbar=0&view=FitH`}
+                            className="w-full h-[600px] pointer-events-none -mt-12"
+                            title={note.title}
+                          />
+                          <div className="absolute top-2 right-2 bg-red-500 text-white text-[10px] font-extrabold px-2 py-0.5 rounded shadow-sm z-20">
+                            PDF
+                          </div>
+                        </>
+                      ) : (
+                        <div className="w-full h-full bg-gradient-to-br from-indigo-50 to-purple-100 flex flex-col items-center justify-center p-4 text-center">
+                          <span className="text-3xl mb-1.5">🔒</span>
+                          <span className="text-xs font-extrabold text-indigo-900">
+                            Full Premium Notes
+                          </span>
+                          {note.pages && note.pages > 0 ? (
+                            <span className="text-[11px] font-bold text-indigo-600 mt-1">
+                              {note.pages} Pages Detailed PDF
+                            </span>
                           ) : (
-                              <button onClick={() => handleUserAction(note)} className="w-full bg-blue-50 text-blue-600 py-2.5 rounded-xl text-xs font-bold hover:bg-blue-100 transition border border-blue-100">
-                                  Download Free
-                              </button>
+                            <span className="text-[11px] font-bold text-indigo-600 mt-1">
+                              Click to Unlock for ₹{notePrice}
+                            </span>
                           )}
-
-                          {isAdmin && (
-                              <button onClick={() => handleDelete(note.id)} className="w-full text-red-500 text-[10px] font-bold py-2 border border-red-50 rounded-lg hover:bg-red-50 transition mt-1">
-                                  Delete PDF
-                              </button>
-                          )}
-                      </div>
+                          <div className="absolute top-2 right-2 bg-indigo-600 text-white text-[10px] font-extrabold px-2 py-0.5 rounded shadow-sm">
+                            ₹{notePrice}
+                          </div>
+                        </div>
+                      )}
                     </div>
-                ))}
-                </div>
 
-                {/* Empty State */}
-                {notes.length === 0 && (
-                <div className="text-center py-16 bg-white rounded-2xl border border-dashed border-gray-300">
-                    <span className="text-5xl block mb-3 opacity-50">📭</span>
-                    <h3 className="text-lg font-bold text-gray-700">No PDFs uploaded yet.</h3>
-                    <p className="text-sm text-gray-400 mt-1">Click the upload button to add material.</p>
-                </div>
-                )}
-            </>
+                    <h3 className="text-sm font-bold text-gray-800 mb-1 line-clamp-2 leading-tight">
+                      {note.title}
+                    </h3>
+                    <p className="text-xs text-gray-400 mb-4">
+                      {note.file_size || "PDF"}
+                      {note.pages && note.pages > 0 ? ` • ${note.pages} Pages` : ""}
+                    </p>
+
+                    <div className="mt-auto space-y-2">
+                      {isPremium ? (
+                        unlocked ? (
+                          <button
+                            onClick={() => handleUserAction(note)}
+                            className="w-full bg-green-50 text-green-700 py-2.5 rounded-xl text-xs font-extrabold hover:bg-green-100 transition border border-green-200 cursor-pointer"
+                          >
+                            ⬇️ Download PDF (Unlocked)
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() => handleUserAction(note)}
+                            className="w-full flex justify-between items-center bg-indigo-600 text-white py-2.5 px-4 rounded-xl text-xs font-bold hover:bg-indigo-700 transition cursor-pointer"
+                          >
+                            <span>Unlock Full PDF</span>
+                            <span className="bg-white/20 px-2 py-0.5 rounded">₹{notePrice}</span>
+                          </button>
+                        )
+                      ) : (
+                        <button
+                          onClick={() => handleUserAction(note)}
+                          className="w-full bg-blue-50 text-blue-600 py-2.5 rounded-xl text-xs font-bold hover:bg-blue-100 transition border border-blue-100 cursor-pointer"
+                        >
+                          ⬇️ Download Free
+                        </button>
+                      )}
+
+                      {isAdmin && (
+                        <button
+                          onClick={() => handleDelete(note.id)}
+                          className="w-full text-red-500 text-[10px] font-bold py-2 border border-red-50 rounded-lg hover:bg-red-50 transition mt-1 cursor-pointer"
+                        >
+                          🗑️ Delete PDF
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Empty State */}
+            {notes.length === 0 && (
+              <div className="text-center py-16 bg-white rounded-2xl border border-dashed border-gray-300">
+                <span className="text-5xl block mb-3 opacity-50">📭</span>
+                <h3 className="text-lg font-bold text-gray-700">No PDFs uploaded yet.</h3>
+                <p className="text-sm text-gray-400 mt-1">
+                  {isAdmin
+                    ? "Click the upload button to add material."
+                    : "Study material will be added soon."}
+                </p>
+              </div>
+            )}
+          </>
         )}
 
         {/* ADMIN UPLOAD MODAL */}
         {showUploadModal && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white p-6 rounded-3xl shadow-2xl max-w-sm w-full relative animate-fade-in">
-            <button onClick={() => setShowUploadModal(false)} className="absolute top-4 right-4 text-gray-400 font-bold hover:text-gray-800 text-xl">✕</button>
-            <h2 className="text-xl font-bold text-gray-900 mb-6">Upload {isPremium ? "Premium" : "Free"} PDF</h2>
-
-            <form onSubmit={handleAdminNoteUpload} className="space-y-4">
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">PDF Title</label>
-                <input name="title" required type="text" placeholder="Eg. Unit 1: Introduction" className="w-full border border-gray-200 rounded-xl p-3 text-sm outline-none focus:border-purple-500 font-medium" />
-              </div>
-
-              {isPremium && (
-                  <div>
-                      <label className="block text-xs font-bold text-gray-700 mb-1">Price (₹)</label>
-                      <input name="price" required type="number" min="0" defaultValue="49" className="w-full border border-gray-200 rounded-xl p-3 text-sm outline-none focus:border-purple-500 font-medium" />
-                  </div>
-              )}
-
-              <div className="border-2 border-dashed border-gray-300 rounded-xl p-6 text-center hover:bg-gray-50 transition mt-2">
-                <input type="file" accept="application/pdf" required onChange={(e) => setUploadFile(e.target.files?.[0] || null)} className="hidden" id="pdfUpload" />
-                <label htmlFor="pdfUpload" className="cursor-pointer flex flex-col items-center">
-                  <span className="text-3xl mb-2">📄</span>
-                  <span className="text-xs font-bold text-purple-600 line-clamp-1">{uploadFile ? uploadFile.name : "Click to select PDF"}</span>
-                </label>
-              </div>
-
-              <button type="submit" disabled={isUploading} className="w-full bg-gray-900 text-white font-bold p-3 rounded-xl text-sm hover:bg-gray-800 transition shadow-md mt-4">
-                {isUploading ? "Uploading..." : "Upload Note"}
+          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+            <div className="bg-white p-6 rounded-3xl shadow-2xl max-w-sm w-full relative animate-fade-in">
+              <button
+                onClick={() => setShowUploadModal(false)}
+                className="absolute top-4 right-4 text-gray-400 font-bold hover:text-gray-800 text-xl"
+              >
+                ✕
               </button>
-            </form>
-          </div>
-        </div>
-      )}
+              <h2 className="text-xl font-bold text-gray-900 mb-5">
+                Upload {isPremium ? "Premium" : "Free"} PDF
+              </h2>
 
+              <form onSubmit={handleAdminNoteUpload} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">PDF Title</label>
+                  <input
+                    name="title"
+                    required
+                    type="text"
+                    placeholder="Eg. AWT Unit 3-4 Important Notes"
+                    className="w-full border border-gray-200 rounded-xl p-3 text-sm outline-none focus:border-purple-500 font-medium"
+                  />
+                </div>
+
+                <div className="flex gap-3">
+                  <div className="flex-1">
+                    <label className="block text-xs font-bold text-gray-700 mb-1">
+                      Total Pages
+                    </label>
+                    <input
+                      name="pages"
+                      type="number"
+                      min="0"
+                      defaultValue={isPremium ? "300" : "25"}
+                      className="w-full border border-gray-200 rounded-xl p-3 text-sm outline-none focus:border-purple-500 font-medium"
+                    />
+                  </div>
+
+                  {isPremium && (
+                    <div className="flex-1">
+                      <label className="block text-xs font-bold text-gray-700 mb-1">
+                        Price (₹)
+                      </label>
+                      <input
+                        name="price"
+                        required
+                        type="number"
+                        min="1"
+                        defaultValue="49"
+                        className="w-full border border-gray-200 rounded-xl p-3 text-sm outline-none focus:border-purple-500 font-medium"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div className="border-2 border-dashed border-gray-300 rounded-xl p-6 text-center hover:bg-gray-50 transition mt-2">
+                  <input
+                    type="file"
+                    accept=".pdf,application/pdf"
+                    required
+                    onChange={(e) => setUploadFile(e.target.files?.[0] || null)}
+                    className="hidden"
+                    id="pdfUpload"
+                  />
+                  <label htmlFor="pdfUpload" className="cursor-pointer flex flex-col items-center">
+                    <span className="text-3xl mb-2">📄</span>
+                    <span className="text-xs font-bold text-purple-600 line-clamp-1">
+                      {uploadFile ? uploadFile.name : "Click to select PDF"}
+                    </span>
+                  </label>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isUploading}
+                  className="w-full bg-gray-900 text-white font-bold p-3 rounded-xl text-sm hover:bg-gray-800 transition shadow-md mt-4 cursor-pointer"
+                >
+                  {isUploading ? "Uploading..." : "Upload Note"}
+                </button>
+              </form>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
