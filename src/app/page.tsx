@@ -1,7 +1,8 @@
 "use client";
 import React, { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation'; 
+import { useRouter } from 'next/navigation';
+import TrendingBooksSection from '../components/TrendingBooksSection';
 
 export default function DashboardPage() {
   const router = useRouter(); 
@@ -163,10 +164,10 @@ export default function DashboardPage() {
   };
 
   useEffect(() => {
-    if (activeTab === "books") {
+    if (activeTab === "dashboard" || activeTab === "books") {
       fetch(`https://bodhsetu-backend.onrender.com/api/books/all`)
         .then(res => res.json())
-        .then(data => { if(!data.error) setAllBooks(data); })
+        .then(data => { if (Array.isArray(data)) setAllBooks(data); })
         .catch(err => console.error(err));
     }
   }, [activeTab]);
@@ -295,30 +296,24 @@ export default function DashboardPage() {
           
           {allBooks.length > 0 ? (
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-5">
-              {allBooks.map((book, idx) => {
-                const isUnlocked = isAdmin || subscription.plan.includes("Premium") || unlockedSingleNotes.includes(book.title);
-                return (
-                  <div key={idx} className="group relative flex flex-col bg-white rounded-xl shadow-md hover:shadow-lg transition-all border border-gray-100 overflow-hidden">
-                    <div className="aspect-[2/3] w-full relative overflow-hidden bg-gray-100">
-                      <img src={book.thumbnail_path} alt={book.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent flex flex-col justify-end p-4">
-                        <span className="bg-white/20 backdrop-blur-md text-white text-[9px] font-bold px-2 py-0.5 rounded-full w-max mb-2 border border-white/30">{book.category}</span>
-                        <h4 className="font-extrabold text-sm md:text-base leading-tight text-white drop-shadow-md line-clamp-2">{book.title}</h4>
-                      </div>
-                    </div>
-                    <div className="p-3 bg-white flex flex-col gap-2">
-                      {isUnlocked ? (
-                        <button type="button" onClick={() => handleRealDownload(book, "Book PDF")} className="w-full bg-blue-50 text-blue-700 text-center py-2 rounded-lg text-xs font-extrabold hover:bg-blue-100 transition-all shadow-sm flex items-center justify-center">⬇️ Read / Download</button>
-                      ) : (
-                        <button onClick={() => { if(!isLoggedIn) setShowLoginModal(true); else handleCheckout(book.title, book.price || 99, "book"); }} className="w-full bg-orange-500 text-white py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1 hover:bg-orange-600 transition-all shadow-sm">🔒 Buy for ₹{book.price || 99}</button>
-                      )}
-                      {isAdmin && (
-                        <button onClick={() => handleDeleteBook(book.id)} className="w-full text-red-500 hover:text-white hover:bg-red-500 text-[10px] font-bold py-1.5 rounded-md transition-colors border border-red-100">🗑️ Delete Book</button>
-                      )}
+              {allBooks.map((book, idx) => (
+                <div key={idx} className="group relative flex flex-col bg-white rounded-xl shadow-md hover:shadow-lg transition-all border border-gray-100 overflow-hidden">
+                  <div onClick={() => handleRealDownload(book, "Book PDF")} className="aspect-[2/3] w-full relative overflow-hidden bg-gray-100 cursor-pointer">
+                    <img src={book.thumbnail_path} alt={book.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
+                    <span className="absolute top-2.5 right-2.5 bg-green-600 text-white text-[10px] font-extrabold px-2.5 py-0.5 rounded-full shadow">FREE</span>
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent flex flex-col justify-end p-4">
+                      <span className="bg-white/20 backdrop-blur-md text-white text-[9px] font-bold px-2 py-0.5 rounded-full w-max mb-2 border border-white/30">{book.category}</span>
+                      <h4 className="font-extrabold text-sm md:text-base leading-tight text-white drop-shadow-md line-clamp-2">{book.title}</h4>
                     </div>
                   </div>
-                )
-              })}
+                  <div className="p-3 bg-white flex flex-col gap-2">
+                    <button type="button" onClick={() => handleRealDownload(book, "Book PDF")} className="w-full bg-blue-50 text-blue-700 text-center py-2 rounded-lg text-xs font-extrabold hover:bg-blue-100 transition-all shadow-sm flex items-center justify-center">⬇️ Read / Download (Free)</button>
+                    {isAdmin && (
+                      <button onClick={() => handleDeleteBook(book.id)} className="w-full text-red-500 hover:text-white hover:bg-red-500 text-[10px] font-bold py-1.5 rounded-md transition-colors border border-red-100">🗑️ Delete Book</button>
+                    )}
+                  </div>
+                </div>
+              ))}
             </div>
           ) : (
             <div className="bg-white rounded-3xl border border-dashed border-gray-300 p-10 text-center mt-6">
@@ -345,6 +340,18 @@ export default function DashboardPage() {
             </div>
           </div>
         </div>
+
+        <TrendingBooksSection
+          books={allBooks}
+          onShowAllBooks={() => setActiveTab('books')}
+          onSelectBook={(book) => {
+            if (book.file_path) {
+              handleRealDownload(book, "Book PDF");
+            } else {
+              setActiveTab('books');
+            }
+          }}
+        />
       </div>
     );
   };
@@ -580,7 +587,7 @@ export default function DashboardPage() {
                 </div>
                 <div className="flex-1">
                   <label className="block text-xs font-bold text-gray-700 mb-1">Price (₹)</label>
-                  <input name="price" required type="number" min="0" defaultValue="99" className="w-full border border-gray-200 rounded-xl p-2.5 outline-none focus:border-blue-500 text-sm font-bold text-gray-800" />
+                  <input name="price" required type="number" min="0" defaultValue="0" className="w-full border border-gray-200 rounded-xl p-2.5 outline-none focus:border-blue-500 text-sm font-bold text-gray-800" />
                 </div>
               </div>
               
