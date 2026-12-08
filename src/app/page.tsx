@@ -1,5 +1,6 @@
 "use client";
 import React, { useState, useRef, useEffect } from 'react';
+import PricingAndFooter from '../components/PricingAndFooter';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import TrendingBooksSection from '../components/TrendingBooksSection';
@@ -8,6 +9,7 @@ const API_BASE = "https://bodhsetu-backend.onrender.com";
 
 export default function DashboardPage() {
   const router = useRouter(); 
+  const mainRef = useRef<HTMLElement>(null);
   const [isNotesExpanded, setIsNotesExpanded] = useState(true);
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   
@@ -90,12 +92,12 @@ export default function DashboardPage() {
     if (!res) { alert("Razorpay SDK failed to load."); return; }
 
     try {
-      const orderResponse = await fetch(`${API_BASE}/api/payment/create-order/?email=${encodeURIComponent(userEmail)}&amount=${amount}`, { method: "POST" });
+      const orderResponse = await fetch(`${API_BASE}/api/payment/create-order/?email=${encodeURIComponent(userEmail)}&amount=${amount}&item_type=${encodeURIComponent(type)}&item_title=${encodeURIComponent(title)}`, { method: "POST" });
       const orderData = await orderResponse.json();
       if (orderData.error) { alert("Could not create order: " + orderData.error); return; }
 
       const options = {
-        key: "rzp_test_your_key_id", 
+        key: orderData.key_id, 
         amount: orderData.amount,
         currency: "INR",
         name: "BodhSetu Library",
@@ -115,8 +117,8 @@ export default function DashboardPage() {
           if (verifyData.error) { alert(verifyData.error); } 
           else {
             if (type === "premium") {
-              setSubscription({ plan: "Premium Plan", validity: "Lifetime Access" });
-              alert("🎉 Payment Successful! Welcome to BodhSetu Premium.");
+              setSubscription({ plan: "Premium Plan", validity: "1 Year Access" });
+              alert("🎉 Payment Successful! Welcome to BodhSetu Yearly Premium.");
             } else {
               setUnlockedSingleNotes(prev => [...prev, title]);
               alert(`🎉 Payment Successful! ${title} is now unlocked.`);
@@ -428,6 +430,15 @@ export default function DashboardPage() {
             }
           }}
         />
+
+        <PricingAndFooter
+          onGetPremium={() => handleCheckout("BodhSetu Yearly Premium Plan", 2000, "premium")}
+          onExploreNotes={() => {
+            setActiveTab("notes");
+            setSelectedCategory("Engineering");
+            mainRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+        />
       </div>
     );
   };
@@ -508,7 +519,7 @@ export default function DashboardPage() {
           </div>
         </header>
 
-        <main className={`flex-1 overflow-y-auto p-4 md:p-8 scrollbar-hide transition-all duration-300 ${isRightSidebarOpen ? 'xl:pr-[340px]' : ''}`}>
+        <main ref={mainRef} className={`flex-1 overflow-y-auto p-4 md:p-8 scrollbar-hide transition-all duration-300 ${isRightSidebarOpen ? 'xl:pr-[340px]' : ''}`}>
           <div className="max-w-[1600px] mx-auto flex flex-col gap-6 md:gap-10">
             <div className="w-full min-w-0">{renderMainContent()}</div>
           </div>
@@ -567,13 +578,14 @@ export default function DashboardPage() {
               </div>
 
               <div className="bg-gradient-to-br from-purple-600 to-indigo-800 rounded-3xl p-5 text-white shadow-md relative overflow-hidden h-auto flex flex-col justify-center min-h-[160px]">
-                  <h3 className="font-extrabold text-base flex items-center gap-2 mb-3 z-10 relative">👑 Upgrade to Premium</h3>
+                  <h3 className="font-extrabold text-base flex items-center gap-2 mb-3 z-10 relative">👑 Yearly Premium Plan</h3>
                   <ul className="text-[11px] space-y-1.5 mb-4 font-medium opacity-90 z-10 relative">
-                    <li className="flex items-center gap-2">✓ Unlock all Handwritten Notes</li>
-                    <li className="flex items-center gap-2">✓ Download Unlimited PDFs</li>
-                    <li className="flex items-center gap-2">✓ Access Top Books Library</li>
+                    <li className="flex items-center gap-2">✓ Full 100–300+ Pages HD Detailed Notes</li>
+                    <li className="flex items-center gap-2">✓ Download Unlimited Detailed PDFs</li>
+                    <li className="flex items-center gap-2">✓ Valid for 1 Full Year (All Branches)</li>
                   </ul>
-                  <button onClick={() => handleCheckout("BodhSetu Premium Subscription", 2000, "premium")} className="w-full bg-white text-purple-700 font-bold py-2.5 rounded-xl shadow-sm hover:bg-gray-50 transition-colors text-sm z-10 relative mt-auto">Get Premium Now →</button>
+                  <button onClick={() => handleCheckout("BodhSetu Yearly Premium Plan", 2000, "premium")} className="w-full bg-white text-purple-700 font-bold py-2.5 rounded-xl shadow-sm hover:bg-gray-50 transition-colors text-sm z-10 relative mt-auto">Get Yearly Plan (₹2,000/yr) →</button>
+                
                   <div className="absolute right-[-10px] top-[30%] text-[80px] opacity-20 rotate-12 pointer-events-none">👑</div>
               </div>
 
@@ -609,7 +621,7 @@ export default function DashboardPage() {
        {/* ======= LOGIN MODAL POPUP ======= */}
       {showLoginModal && (
         <div 
-          className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 z-50"
+          className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
           onClick={() => setShowLoginModal(false)}
         >
           <div 
@@ -623,12 +635,12 @@ export default function DashboardPage() {
             </div>
             
             <div className="space-y-3 mb-4">
-              <button onClick={() => { window.location.href = `${API_BASE}/api/auth/google/login`; }} className="w-full flex items-center justify-center gap-3 border border-gray-300 p-3 rounded-xl hover:bg-gray-50 font-bold text-sm md:text-base text-gray-700 transition">
-                <img src="https://www.svgrepo.com/show/475656/google-color.svg" className="w-5 h-5" alt="Google" /> Continue with Google
-              </button>
-              <button onClick={() => { window.location.href = `${API_BASE}/api/auth/facebook/login`; }} className="w-full flex items-center justify-center gap-3 bg-[#1877F2] text-white p-3 rounded-xl hover:bg-[#166fe5] font-bold text-sm md:text-base transition">
-                <img src="https://www.svgrepo.com/show/475647/facebook-color.svg" className="w-5 h-5 filter brightness-0 invert" alt="Facebook" /> Continue with Facebook
-              </button>
+                <button onClick={() => { window.location.href = `${API_BASE}/api/auth/google/login?origin=${encodeURIComponent(window.location.origin)}`; }} className="w-full flex items-center justify-center gap-3 border border-gray-300 p-3 rounded-xl hover:bg-gray-50 font-bold text-sm md:text-base text-gray-700 transition">
+                  <img src="https://www.svgrepo.com/show/475656/google-color.svg" className="w-5 h-5" alt="Google" /> Continue with Google
+                </button>
+                <button onClick={() => { window.location.href = `${API_BASE}/api/auth/facebook/login?origin=${encodeURIComponent(window.location.origin)}`; }} className="w-full flex items-center justify-center gap-3 bg-[#1877F2] text-white p-3 rounded-xl hover:bg-[#166fe5] font-bold text-sm md:text-base transition">
+                  <img src="https://www.svgrepo.com/show/475647/facebook-color.svg" className="w-5 h-5 filter brightness-0 invert" alt="Facebook" /> Continue with Facebook
+                </button>
             </div>
           </div>
         </div>
