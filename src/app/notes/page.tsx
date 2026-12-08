@@ -7,8 +7,8 @@ export default function NotesPage({ params }: { params: { branch: string, type: 
   const router = useRouter();
   
   // 1. URL से Branch और Type (free/premium) निकाल रहे हैं
-  const branchName = params.branch.toUpperCase();
-  const isPremium = params.type === "premium";
+  const branchName = params?.branch?.toUpperCase();
+  const isPremium = params?.type === "premium";
 
   // 2. ADMIN CHECK
   const [userEmail, setUserEmail] = useState<string | null>(null);
