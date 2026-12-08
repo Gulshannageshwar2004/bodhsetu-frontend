@@ -15,6 +15,7 @@ interface NoteItem {
   file_size?: string;
   pdf_link?: string;
   file_path?: string;
+  thumbnail_path?: string;
 }
 
 interface PurchasedItem {
@@ -35,6 +36,7 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
   const [isLoading, setIsLoading] = useState(true);
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [thumbnailFile, setThumbnailFile] = useState<File | null>(null);
   const [isUploading, setIsUploading] = useState(false);
 
   const isAdmin = userEmail?.toLowerCase() === "gulasanak094@gmail.com";
@@ -106,6 +108,9 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
     formData.append("pages", pages);
     formData.append("price", price);
     formData.append("admin_email", userEmail || "");
+    if (thumbnailFile) {
+      formData.append("thumbnail", thumbnailFile);
+    }
     formData.append("file", uploadFile);
 
     try {
@@ -119,6 +124,7 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
         setNotes((prev) => [...prev, { ...data, price: Number(data.price ?? price) }]);
         setShowUploadModal(false);
         setUploadFile(null);
+        setThumbnailFile(null);
         alert("Uploaded Successfully! ✅");
       } else {
         alert(data.error || data.detail || "Upload failed");
@@ -281,14 +287,36 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
                 return (
                   <div
                     key={note.id}
-                    className="bg-white rounded-2xl p-4 shadow-sm border border-gray-200 flex flex-col h-full hover:shadow-md transition"
+                    className="group bg-white rounded-2xl p-4 shadow-sm border border-gray-200 flex flex-col h-full hover:shadow-md transition"
                   >
-                    {/* PDF Preview / Locked Cover */}
+                    {/* Cover Thumbnail / PDF Preview / Locked Cover */}
                     <div
                       onClick={() => handleUserAction(note)}
-                      className="w-full h-40 bg-gray-50 rounded-xl mb-4 overflow-hidden relative border border-gray-100 cursor-pointer"
+                      className="w-full h-44 bg-gray-50 rounded-xl mb-4 overflow-hidden relative border border-gray-100 cursor-pointer"
                     >
-                      {unlocked ? (
+                      {note.thumbnail_path ? (
+                        <>
+                          <img
+                            src={note.thumbnail_path}
+                            alt={note.title}
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                          />
+                          {!unlocked && (
+                            <div className="absolute inset-0 bg-black/35 flex items-center justify-center">
+                              <span className="bg-white/90 text-indigo-900 text-xs font-extrabold px-3 py-1 rounded-full shadow">
+                                🔒 Locked
+                              </span>
+                            </div>
+                          )}
+                          <div
+                            className={`absolute top-2 right-2 text-white text-[10px] font-extrabold px-2 py-0.5 rounded shadow-sm z-20 ${
+                              isPremium && !unlocked ? "bg-indigo-600" : "bg-red-500"
+                            }`}
+                          >
+                            {isPremium && !unlocked ? `₹${notePrice}` : "PDF"}
+                          </div>
+                        </>
+                      ) : unlocked ? (
                         <>
                           <div className="absolute inset-0 z-10"></div>
                           <iframe
@@ -389,7 +417,7 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
         {/* ADMIN UPLOAD MODAL */}
         {showUploadModal && (
           <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-            <div className="bg-white p-6 rounded-3xl shadow-2xl max-w-sm w-full relative animate-fade-in">
+            <div className="bg-white p-6 rounded-3xl shadow-2xl max-w-md w-full relative animate-fade-in">
               <button
                 onClick={() => setShowUploadModal(false)}
                 className="absolute top-4 right-4 text-gray-400 font-bold hover:text-gray-800 text-xl"
@@ -443,27 +471,48 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
                   )}
                 </div>
 
-                <div className="border-2 border-dashed border-gray-300 rounded-xl p-6 text-center hover:bg-gray-50 transition mt-2">
-                  <input
-                    type="file"
-                    accept=".pdf,application/pdf"
-                    required
-                    onChange={(e) => setUploadFile(e.target.files?.[0] || null)}
-                    className="hidden"
-                    id="pdfUpload"
-                  />
-                  <label htmlFor="pdfUpload" className="cursor-pointer flex flex-col items-center">
-                    <span className="text-3xl mb-2">📄</span>
-                    <span className="text-xs font-bold text-purple-600 line-clamp-1">
-                      {uploadFile ? uploadFile.name : "Click to select PDF"}
-                    </span>
-                  </label>
+                {/* Cover Image (Optional) + PDF (Required) */}
+                <div className="flex gap-3 pt-1">
+                  <div className="flex-1 border-2 border-dashed border-gray-300 rounded-xl p-4 text-center hover:bg-gray-50 transition">
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => setThumbnailFile(e.target.files?.[0] || null)}
+                      className="hidden"
+                      id="noteThumbUpload"
+                    />
+                    <label htmlFor="noteThumbUpload" className="cursor-pointer flex flex-col items-center">
+                      <span className="text-2xl mb-1.5">🖼️</span>
+                      <span className="text-[11px] font-bold text-blue-600 line-clamp-1">
+                        {thumbnailFile ? thumbnailFile.name : "Cover Image"}
+                      </span>
+                      <span className="text-[10px] text-gray-400 mt-0.5">(Optional)</span>
+                    </label>
+                  </div>
+
+                  <div className="flex-1 border-2 border-dashed border-gray-300 rounded-xl p-4 text-center hover:bg-gray-50 transition">
+                    <input
+                      type="file"
+                      accept=".pdf,application/pdf"
+                      required
+                      onChange={(e) => setUploadFile(e.target.files?.[0] || null)}
+                      className="hidden"
+                      id="pdfUpload"
+                    />
+                    <label htmlFor="pdfUpload" className="cursor-pointer flex flex-col items-center">
+                      <span className="text-2xl mb-1.5">📄</span>
+                      <span className="text-[11px] font-bold text-purple-600 line-clamp-1">
+                        {uploadFile ? uploadFile.name : "Select PDF"}
+                      </span>
+                      <span className="text-[10px] text-gray-400 mt-0.5">(Required)</span>
+                    </label>
+                  </div>
                 </div>
 
                 <button
                   type="submit"
                   disabled={isUploading}
-                  className="w-full bg-gray-900 text-white font-bold p-3 rounded-xl text-sm hover:bg-gray-800 transition shadow-md mt-4 cursor-pointer"
+                  className="w-full bg-gray-900 text-white font-bold p-3 rounded-xl text-sm hover:bg-gray-800 transition shadow-md mt-2 cursor-pointer"
                 >
                   {isUploading ? "Uploading..." : "Upload Note"}
                 </button>
