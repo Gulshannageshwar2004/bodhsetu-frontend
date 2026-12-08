@@ -137,7 +137,7 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
 
     const title = titleInput.value.trim();
     const pages = pagesInput?.value || "0";
-    const price = isPremium ? priceInput?.value || "49" : "0";
+    const price = isPremium ? priceInput?.value || "59" : "0";
 
     formData.append("title", title);
     formData.append("branch", params.branch);
@@ -251,7 +251,7 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
       return;
     }
 
-    const notePrice = note.price && note.price > 0 ? note.price : 49;
+    const notePrice = note.price && note.price > 0 ? note.price : 59;
     const query = new URLSearchParams({
       type: "note",
       title: note.title,
@@ -291,7 +291,7 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
               </div>
               <p className="text-gray-500 text-xs mt-1 hidden sm:block">
                 {isPremium
-                  ? "Full detailed 100–300+ pages exam-ready study material"
+                  ? "HD full detailed 100–300+ pages exam-ready study material (₹59/PDF)"
                   : "Quick revision & short summary notes (Free)"}
               </p>
             </div>
@@ -312,10 +312,10 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
           <div className="mb-6 bg-gradient-to-r from-indigo-600 to-purple-700 text-white rounded-2xl p-4 md:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-sm">
             <div>
               <h2 className="font-extrabold text-sm md:text-base">
-                👑 Need Full Detailed 100–300+ Pages Handwritten Notes?
+                👑 Need HD Full Detailed 100–300+ Pages Handwritten Notes?
               </h2>
               <p className="text-xs text-indigo-100 mt-0.5">
-                Free section mein short/revision notes hain. Complete chapter-wise full PDFs Premium section mein milengi.
+                Free section mein short/revision notes hain. Complete chapter-wise HD detailed PDFs (₹59/PDF) Premium section mein milengi.
               </p>
             </div>
             <button
@@ -338,7 +338,7 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
               {notes.map((note) => {
                 const unlocked = isNoteUnlocked(note);
-                const notePrice = note.price && note.price > 0 ? note.price : 49;
+                const notePrice = note.price && note.price > 0 ? note.price : 59;
                 const freePreviewUrl = note.pdf_link || note.file_path;
 
                 return (
@@ -389,7 +389,7 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
                         <div className="w-full h-full bg-gradient-to-br from-indigo-50 to-purple-100 flex flex-col items-center justify-center p-4 text-center">
                           <span className="text-3xl mb-1.5">{unlocked ? "📄" : "🔒"}</span>
                           <span className="text-xs font-extrabold text-indigo-900">
-                            Full Premium Notes
+                            HD Full Detailed Notes
                           </span>
                           {note.pages && note.pages > 0 ? (
                             <span className="text-[11px] font-bold text-indigo-600 mt-1">
@@ -482,7 +482,7 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
                 ✕
               </button>
               <h2 className="text-xl font-bold text-gray-900 mb-5">
-                Upload {isPremium ? "Premium" : "Free"} PDF
+                Upload {isPremium ? "HD Detailed (Premium)" : "Free"} PDF
               </h2>
 
               <form onSubmit={handleAdminNoteUpload} className="space-y-4">
@@ -521,7 +521,7 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
                         required
                         type="number"
                         min="1"
-                        defaultValue="49"
+                        defaultValue="59"
                         className="w-full border border-gray-200 rounded-xl p-3 text-sm outline-none focus:border-purple-500 font-medium"
                       />
                     </div>
