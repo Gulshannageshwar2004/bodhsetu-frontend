@@ -209,26 +209,48 @@ export default function DashboardPage() {
     setIsUploading(true);
     const formData = new FormData();
     const target = e.target as typeof e.target & { title: { value: string }; category: { value: string }; price: { value: string }; };
-    formData.append("title", target.title.value); formData.append("category", target.category.value);
-    formData.append("price", target.price.value); formData.append("thumbnail", bookThumbnailFile);
+    formData.append("title", target.title.value);
+    formData.append("category", target.category.value);
+    formData.append("price", target.price.value || "0");
+    formData.append("admin_email", userEmail || "");
+    formData.append("thumbnail", bookThumbnailFile);
     formData.append("file", bookUploadFile);
 
     try {
       const res = await fetch("https://bodhsetu-backend.onrender.com/api/admin/upload-book/", { method: "POST", body: formData });
       const data = await res.json();
-      if(data.book) { 
-        setAllBooks(prev => [...prev, data.book]); setShowBookUploadModal(false); 
-        setBookUploadFile(null); setBookThumbnailFile(null); alert("Book Uploaded Successfully! ✅"); 
-      } else { alert(data.error || "Upload failed"); }
-    } catch(err) { alert("Error connecting to server"); } finally { setIsUploading(false); }
+      if (data.book) {
+        setAllBooks(prev => [...prev, data.book]);
+        setShowBookUploadModal(false);
+        setBookUploadFile(null);
+        setBookThumbnailFile(null);
+        alert("Book Uploaded Successfully! ✅");
+      } else {
+        alert(data.error || data.detail || "Upload failed");
+      }
+    } catch (err) {
+      alert("Error connecting to server");
+    } finally {
+      setIsUploading(false);
+    }
   };
 
   const handleDeleteBook = async (bookId: number) => {
-    if(confirm("Are you sure you want to delete this Book?")) {
+    if (confirm("Are you sure you want to delete this Book?")) {
       try {
-        await fetch(`https://bodhsetu-backend.onrender.com/api/admin/delete-book/${bookId}`, { method: "DELETE" });
-        setAllBooks(allBooks.filter(b => b.id !== bookId));
-      } catch(err) {}
+        const res = await fetch(
+          `https://bodhsetu-backend.onrender.com/api/admin/delete-book/${bookId}?admin_email=${encodeURIComponent(userEmail || "")}`,
+          { method: "DELETE" }
+        );
+        if (res.ok) {
+          setAllBooks(allBooks.filter(b => b.id !== bookId));
+        } else {
+          const data = await res.json().catch(() => ({}));
+          alert(data.detail || data.error || "Delete failed");
+        }
+      } catch (err) {
+        alert("Error connecting to server");
+      }
     }
   };
 
