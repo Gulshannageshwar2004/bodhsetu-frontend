@@ -432,7 +432,7 @@ export default function DashboardPage() {
         />
 
         <PricingAndFooter
-          onGetPremium={() => handleCheckout("BodhSetu Yearly Premium Plan", 2000, "premium")}
+          onGetPremium={() => handleCheckout("BodhSetu Yearly Premium Plan", 499, "premium")}
           onExploreNotes={() => {
             setActiveTab("notes");
             setSelectedCategory("Engineering");
@@ -580,11 +580,11 @@ export default function DashboardPage() {
               <div className="bg-gradient-to-br from-purple-600 to-indigo-800 rounded-3xl p-5 text-white shadow-md relative overflow-hidden h-auto flex flex-col justify-center min-h-[160px]">
                   <h3 className="font-extrabold text-base flex items-center gap-2 mb-3 z-10 relative">👑 Yearly Premium Plan</h3>
                   <ul className="text-[11px] space-y-1.5 mb-4 font-medium opacity-90 z-10 relative">
-                    <li className="flex items-center gap-2">✓ Full 100–300+ Pages HD Detailed Notes</li>
+                    <li className="flex items-center gap-2">✓ Full  HD Detailed Notes</li>
                     <li className="flex items-center gap-2">✓ Download Unlimited Detailed PDFs</li>
                     <li className="flex items-center gap-2">✓ Valid for 1 Full Year (All Branches)</li>
                   </ul>
-                  <button onClick={() => handleCheckout("BodhSetu Yearly Premium Plan", 2000, "premium")} className="w-full bg-white text-purple-700 font-bold py-2.5 rounded-xl shadow-sm hover:bg-gray-50 transition-colors text-sm z-10 relative mt-auto">Get Yearly Plan (₹2,000/yr) →</button>
+                  <button onClick={() => handleCheckout("BodhSetu Yearly Premium Plan", 499, "premium")} className="w-full bg-white text-purple-700 font-bold py-2.5 rounded-xl shadow-sm hover:bg-gray-50 transition-colors text-sm z-10 relative mt-auto">Get Yearly Plan (₹499/yr) →</button>
                 
                   <div className="absolute right-[-10px] top-[30%] text-[80px] opacity-20 rotate-12 pointer-events-none">👑</div>
               </div>
