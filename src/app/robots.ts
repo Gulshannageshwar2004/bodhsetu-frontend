@@ -5,7 +5,8 @@ export default function robots(): MetadataRoute.Robots {
     rules: {
       userAgent: "*",
       allow: "/",
+      disallow: ["/payment"],
     },
-    sitemap: "https://bodhsetu.in/sitemap.xml",
+    sitemap: "https://www.bodhsetu.in/sitemap.xml",
   };
 }

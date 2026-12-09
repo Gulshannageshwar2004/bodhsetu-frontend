@@ -12,7 +12,7 @@ function PaymentContent() {
 
   const itemType = searchParams.get("type") || "note";
   const itemTitle = searchParams.get("title") || "HD Detailed Notes PDF";
-  const amount = Number(searchParams.get("amount") || (itemType === "premium" ? 2000 : 59));
+  const amount = Number(searchParams.get("amount") || (itemType === "premium" ? 499 : 59));
   const emailParam = searchParams.get("email") || "";
   const returnUrl = searchParams.get("returnUrl") || "/";
 
@@ -96,21 +96,21 @@ function PaymentContent() {
           }
         },
         modal: {
-          ondismiss: function () {
+            ondismiss: function () {
             setIsProcessing(false);
-          },
+        },
         },
         prefill: { email: userEmail },
         theme: { color: "#7638ff" },
-      };
+    };
 
-      const rzp = new (window as any).Razorpay(options);
-      rzp.open();
+        const rzp = new (window as any).Razorpay(options);
+        rzp.open();
     } catch {
-      alert("Something went wrong while starting payment.");
-      setIsProcessing(false);
+        alert("Something went wrong while starting payment.");
+        setIsProcessing(false);
     }
-  };
+};
 
   return (
     <div className="min-h-screen bg-[#F4F7FE] flex items-center justify-center p-4">
