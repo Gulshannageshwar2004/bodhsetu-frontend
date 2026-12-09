@@ -31,6 +31,16 @@ export default function DashboardPage() {
   const [showBookUploadModal, setShowBookUploadModal] = useState(false);
   const [bookUploadFile, setBookUploadFile] = useState<File | null>(null);
   const [bookThumbnailFile, setBookThumbnailFile] = useState<File | null>(null);
+  const [bookThumbnailUrl, setBookThumbnailUrl] = useState("");
+
+  // Admin Edit Book Modal states
+  const [editingBook, setEditingBook] = useState<any | null>(null);
+  const [editBookTitle, setEditBookTitle] = useState("");
+  const [editBookCategory, setEditBookCategory] = useState("Psychology");
+  const [editBookThumbUrl, setEditBookThumbUrl] = useState("");
+  const [editBookThumbFile, setEditBookThumbFile] = useState<File | null>(null);
+  const [editBookPdfFile, setEditBookPdfFile] = useState<File | null>(null);
+  const [isUpdatingBook, setIsUpdatingBook] = useState(false);
   
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
@@ -50,9 +60,10 @@ export default function DashboardPage() {
   const [unlockedSingleNotes, setUnlockedSingleNotes] = useState<string[]>([]); 
 
   const handleRealDownload = async (item: any, type: string = "PDF") => {
+    const fileUrl = item.file_path || item.url || item.pdf_link || "";
     if (!userEmail) {
-        window.open(item.file_path, "_blank");
-        return;
+      if (fileUrl) window.open(fileUrl, "_blank", "noopener,noreferrer");
+      return;
     }
     const fileTitle = item.title.endsWith(".pdf") ? item.title : `${item.title}.pdf`;
     const fileSize = item.file_size || type;
@@ -60,17 +71,61 @@ export default function DashboardPage() {
       await fetch(`${API_BASE}/api/user/record-download/`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "Accept": "application/json" },
-        body: JSON.stringify({ email: userEmail, title: fileTitle, size: fileSize, type: type })
+        body: JSON.stringify({
+          email: userEmail,
+          title: fileTitle,
+          size: fileSize,
+          type: type,
+          url: fileUrl || undefined,
+        })
       });
       const now = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-      setPurchasedNotes(prev => [{ title: fileTitle, size: fileSize, time: now }, ...prev.filter(n => n.title !== fileTitle)]);
+      setPurchasedNotes(prev => [
+        { title: fileTitle, size: fileSize, time: now, type, url: fileUrl },
+        ...prev.filter(n => n.title !== fileTitle)
+      ]);
       setUserStats(prev => ({ ...prev, downloads: prev.downloads + 1 }));
       fetchUserProfile(userEmail); 
     } catch (err) {
       console.error("Failed to record download", err);
     } finally {
-      window.open(item.file_path, "_blank");
+      if (fileUrl) window.open(fileUrl, "_blank", "noopener,noreferrer");
     }
+  };
+
+  const handleOpenRecentDownload = (note: any) => {
+    let targetUrl: string = note?.url || note?.file_url || note?.file_path || "";
+
+    if (!targetUrl && note?.note_id) {
+      targetUrl = `${API_BASE}/api/branch-notes/download/${note.note_id}`;
+    }
+
+    // Fallback: match from loaded books if older entry has no saved URL
+    if (!targetUrl && note?.title && allBooks.length > 0) {
+      const cleanTitle = String(note.title).replace(/\.pdf$/i, "").trim().toLowerCase();
+      const matchedBook = allBooks.find(
+        (b) => String(b.title || "").trim().toLowerCase() === cleanTitle
+      );
+      if (matchedBook?.file_path) {
+        targetUrl = matchedBook.file_path;
+      }
+    }
+
+    if (!targetUrl) {
+      alert("Is PDF ka link abhi available nahi hai (purani file server se remove ho chuki hogi).");
+      return;
+    }
+
+    // Attach auth token for protected branch-notes download endpoints
+    if (targetUrl.includes("/api/branch-notes/download/")) {
+      const token = authToken || localStorage.getItem("bodhsetu_auth_token");
+      if (token && !targetUrl.includes("token=")) {
+        const sep = targetUrl.includes("?") ? "&" : "?";
+        targetUrl = `${targetUrl}${sep}token=${encodeURIComponent(token)}`;
+      }
+    }
+
+    window.open(targetUrl, "_blank", "noopener,noreferrer");
   };
 
   const loadRazorpay = () => {
@@ -239,7 +294,9 @@ export default function DashboardPage() {
 
   const handleImageUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]; if (!file) return;
-    const formData = new FormData(); formData.append("file", file);
+    const formData = new FormData();
+    formData.append("file", file);
+    if (userEmail) formData.append("email", userEmail);
     try {
       const response = await fetch(`${API_BASE}/api/upload-profile/`, { method: "POST", body: formData });
       const data = await response.json(); if (data.image_url) setProfileImage(data.image_url);
@@ -248,7 +305,10 @@ export default function DashboardPage() {
 
   const handleAdminBookUpload = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!bookUploadFile || !bookThumbnailFile) return alert("Please select both PDF and Thumbnail image");
+    if (!bookUploadFile) return alert("Please select a Book PDF file");
+    if (!bookThumbnailFile && !bookThumbnailUrl.trim()) {
+      return alert("Please select a Cover Image or paste a Cover Image URL");
+    }
     const token = authToken || localStorage.getItem("bodhsetu_auth_token");
     if (!token) return alert("Session expired. Please Logout and Login again.");
 
@@ -259,7 +319,11 @@ export default function DashboardPage() {
     formData.append("category", target.category.value);
     formData.append("price", target.price.value || "0");
     formData.append("admin_email", userEmail || "");
-    formData.append("thumbnail", bookThumbnailFile);
+    if (bookThumbnailFile) {
+      formData.append("thumbnail", bookThumbnailFile);
+    } else if (bookThumbnailUrl.trim()) {
+      formData.append("thumbnail_url", bookThumbnailUrl.trim());
+    }
     formData.append("file", bookUploadFile);
 
     try {
@@ -274,6 +338,7 @@ export default function DashboardPage() {
         setShowBookUploadModal(false);
         setBookUploadFile(null);
         setBookThumbnailFile(null);
+        setBookThumbnailUrl("");
         alert("Book Uploaded Successfully! ✅");
       } else {
         alert(data.error || data.detail || "Upload failed");
@@ -282,6 +347,64 @@ export default function DashboardPage() {
       alert("Error connecting to server");
     } finally {
       setIsUploading(false);
+    }
+  };
+
+  const openEditBookModal = (book: any) => {
+    setEditingBook(book);
+    setEditBookTitle(book.title || "");
+    setEditBookCategory(book.category || "Psychology");
+    setEditBookThumbUrl(
+      book.thumbnail_path && !String(book.thumbnail_path).startsWith("data:")
+        ? book.thumbnail_path
+        : ""
+    );
+    setEditBookThumbFile(null);
+    setEditBookPdfFile(null);
+  };
+
+  const handleAdminBookUpdate = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!editingBook) return;
+    const token = authToken || localStorage.getItem("bodhsetu_auth_token");
+    if (!token) return alert("Session expired. Please Logout and Login again.");
+
+    setIsUpdatingBook(true);
+    const formData = new FormData();
+    formData.append("title", editBookTitle.trim());
+    formData.append("category", editBookCategory);
+    formData.append("admin_email", userEmail || "");
+
+    if (editBookThumbFile) {
+      formData.append("thumbnail", editBookThumbFile);
+    } else if (editBookThumbUrl.trim() && editBookThumbUrl.trim() !== editingBook.thumbnail_path) {
+      formData.append("thumbnail_url", editBookThumbUrl.trim());
+    }
+
+    if (editBookPdfFile) {
+      formData.append("file", editBookPdfFile);
+    }
+
+    try {
+      const res = await fetch(`${API_BASE}/api/admin/update-book/${editingBook.id}`, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${token}` },
+        body: formData,
+      });
+      const data = await res.json();
+      if (data.book) {
+        setAllBooks(prev => prev.map(b => (b.id === data.book.id ? data.book : b)));
+        setEditingBook(null);
+        setEditBookThumbFile(null);
+        setEditBookPdfFile(null);
+        alert("Book Updated Successfully! ✅");
+      } else {
+        alert(data.error || data.detail || "Update failed");
+      }
+    } catch (err) {
+      alert("Error connecting to server");
+    } finally {
+      setIsUpdatingBook(false);
     }
   };
 
@@ -375,9 +498,26 @@ export default function DashboardPage() {
           {allBooks.length > 0 ? (
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-5">
               {allBooks.map((book, idx) => (
-                <div key={idx} className="group relative flex flex-col bg-white rounded-xl shadow-md hover:shadow-lg transition-all border border-gray-100 overflow-hidden">
-                  <div onClick={() => handleRealDownload(book, "Book PDF")} className="aspect-[2/3] w-full relative overflow-hidden bg-gray-100 cursor-pointer">
-                    <img src={book.thumbnail_path} alt={book.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
+                <div key={book.id || idx} className="group relative flex flex-col bg-white rounded-xl shadow-md hover:shadow-lg transition-all border border-gray-100 overflow-hidden">
+                  <div onClick={() => handleRealDownload(book, "Book PDF")} className="aspect-[2/3] w-full relative overflow-hidden bg-gradient-to-br from-indigo-100 to-purple-100 cursor-pointer">
+                    {book.thumbnail_path ? (
+                      <img
+                        src={book.thumbnail_path}
+                        alt={book.title}
+                        onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }}
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      />
+                    ) : null}
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        title="Edit Book & Thumbnail"
+                        onClick={(e) => { e.stopPropagation(); openEditBookModal(book); }}
+                        className="absolute top-2.5 left-2.5 z-10 w-7 h-7 bg-white/95 hover:bg-purple-600 hover:text-white text-purple-700 rounded-full flex items-center justify-center text-xs shadow-md transition-colors"
+                      >
+                        ✏️
+                      </button>
+                    )}
                     <span className="absolute top-2.5 right-2.5 bg-green-600 text-white text-[10px] font-extrabold px-2.5 py-0.5 rounded-full shadow">FREE</span>
                     <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent flex flex-col justify-end p-4">
                       <span className="bg-white/20 backdrop-blur-md text-white text-[9px] font-bold px-2 py-0.5 rounded-full w-max mb-2 border border-white/30">{book.category}</span>
@@ -387,7 +527,22 @@ export default function DashboardPage() {
                   <div className="p-3 bg-white flex flex-col gap-2">
                     <button type="button" onClick={() => handleRealDownload(book, "Book PDF")} className="w-full bg-blue-50 text-blue-700 text-center py-2 rounded-lg text-xs font-extrabold hover:bg-blue-100 transition-all shadow-sm flex items-center justify-center">⬇️ Read / Download (Free)</button>
                     {isAdmin && (
-                      <button onClick={() => handleDeleteBook(book.id)} className="w-full text-red-500 hover:text-white hover:bg-red-500 text-[10px] font-bold py-1.5 rounded-md transition-colors border border-red-100">🗑️ Delete Book</button>
+                      <div className="flex gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openEditBookModal(book)}
+                          className="flex-1 text-purple-600 hover:text-white hover:bg-purple-600 text-[10px] font-bold py-1.5 rounded-md transition-colors border border-purple-200 flex items-center justify-center gap-1"
+                        >
+                          ✏️ Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteBook(book.id)}
+                          className="flex-1 text-red-500 hover:text-white hover:bg-red-500 text-[10px] font-bold py-1.5 rounded-md transition-colors border border-red-100 flex items-center justify-center gap-1"
+                        >
+                          🗑️ Delete
+                        </button>
+                      </div>
                     )}
                   </div>
                 </div>
@@ -592,17 +747,25 @@ export default function DashboardPage() {
               <div className="bg-white rounded-3xl border border-gray-100 shadow-[0_2px_15px_rgba(0,0,0,0.02)] p-4 flex-1">
                 <div className="flex justify-between items-center mb-4">
                   <h3 className="font-extrabold text-gray-900 text-sm">Recent Downloads</h3>
+                  <span className="text-[10px] font-bold text-purple-600">Tap to open</span>
                 </div>
-                <div className="space-y-3">
+                <div className="space-y-2">
                   {purchasedNotes.length > 0 ? (
                     purchasedNotes.map((note, index) => (
-                      <div key={index} className="flex items-center gap-3">
-                        <div className="w-10 h-10 bg-red-50 text-red-500 rounded-xl flex items-center justify-center font-bold text-[10px] flex-shrink-0">PDF</div>
+                      <div
+                        key={index}
+                        onClick={() => handleOpenRecentDownload(note)}
+                        title="Click to open PDF"
+                        className="flex items-center gap-3 p-1.5 -mx-1.5 rounded-xl cursor-pointer hover:bg-purple-50 transition-colors group"
+                      >
+                        <div className="w-10 h-10 bg-red-50 text-red-500 group-hover:bg-red-100 rounded-xl flex items-center justify-center font-bold text-[10px] flex-shrink-0 transition-colors">PDF</div>
                         <div className="flex-1 overflow-hidden">
-                          <h4 className="text-[12px] font-bold text-gray-900 truncate mb-0.5">{note.title}</h4>
+                          <h4 className="text-[12px] font-bold text-gray-900 group-hover:text-purple-700 truncate mb-0.5 transition-colors">{note.title}</h4>
                           <p className="text-[9px] font-medium text-gray-500">{note.size} • {note.time}</p>
                         </div>
-                        <div className="w-5 h-5 bg-green-500 text-white rounded-full flex items-center justify-center text-[10px] font-bold shadow-sm flex-shrink-0">✓</div>
+                        <div className="w-6 h-6 bg-green-500 group-hover:bg-purple-600 text-white rounded-full flex items-center justify-center text-[10px] font-bold shadow-sm flex-shrink-0 transition-colors">
+                          ↗
+                        </div>
                       </div>
                     ))
                   ) : ( <div className="text-center py-6"><p className="text-xs font-bold text-gray-400">Not any PDF downloaded</p></div> )}
@@ -651,7 +814,7 @@ export default function DashboardPage() {
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white p-6 md:p-8 rounded-3xl shadow-2xl max-w-md w-full relative">
             <button onClick={() => setShowBookUploadModal(false)} className="absolute top-4 right-4 text-gray-400 hover:text-gray-900 font-bold text-xl">✕</button>
-            <h2 className="text-2xl font-extrabold text-gray-900 mb-1">Upload New Book</h2>
+            <h2 className="text-2xl font-extrabold text-gray-900 mb-3">Upload New Book</h2>
             
             <form onSubmit={handleAdminBookUpload} className="space-y-4">
               <div>
@@ -674,6 +837,17 @@ export default function DashboardPage() {
                   <input name="price" required type="number" min="0" defaultValue="0" className="w-full border border-gray-200 rounded-xl p-2.5 outline-none focus:border-blue-500 text-sm font-bold text-gray-800" />
                 </div>
               </div>
+
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Cover Image URL (Optional)</label>
+                <input
+                  type="url"
+                  value={bookThumbnailUrl}
+                  onChange={(e) => setBookThumbnailUrl(e.target.value)}
+                  placeholder="https://... (ya neeche image upload karein)"
+                  className="w-full border border-gray-200 rounded-xl p-2.5 outline-none focus:border-blue-500 text-xs font-semibold text-gray-800"
+                />
+              </div>
               
               <div className="flex gap-3">
                 <div className="flex-1 border-2 border-dashed border-gray-300 rounded-xl p-4 text-center hover:bg-gray-50 transition-colors">
@@ -695,6 +869,100 @@ export default function DashboardPage() {
               <button type="submit" disabled={isUploading} className="w-full bg-blue-600 text-white font-bold p-3 rounded-xl hover:bg-blue-700 transition shadow-md">
                 {isUploading ? "Uploading..." : "Upload Book"}
               </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ======= ADMIN BOOK EDIT MODAL (✏️ PENCIL) ======= */}
+      {editingBook && (
+        <div
+          className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          onClick={() => setEditingBook(null)}
+        >
+          <div
+            className="bg-white p-6 md:p-8 rounded-3xl shadow-2xl max-w-md w-full relative"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button onClick={() => setEditingBook(null)} className="absolute top-4 right-4 text-gray-400 hover:text-gray-900 font-bold text-xl">✕</button>
+            <h2 className="text-2xl font-extrabold text-gray-900 mb-1 flex items-center gap-2">✏️ Edit Book</h2>
+            <p className="text-xs text-gray-500 font-medium mb-4">Thumbnail, Title, Category ya PDF update karein (saved permanently).</p>
+
+            <form onSubmit={handleAdminBookUpdate} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Book Title</label>
+                <input
+                  required
+                  type="text"
+                  value={editBookTitle}
+                  onChange={(e) => setEditBookTitle(e.target.value)}
+                  className="w-full border border-gray-200 rounded-xl p-2.5 outline-none focus:border-purple-500 text-sm font-bold text-gray-800"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Category</label>
+                <select
+                  value={editBookCategory}
+                  onChange={(e) => setEditBookCategory(e.target.value)}
+                  className="w-full border border-gray-200 rounded-xl p-2.5 outline-none focus:border-purple-500 text-sm font-bold text-gray-800 bg-white"
+                >
+                  <option value="Psychology">Psychology</option>
+                  <option value="Self Growth">Self Growth</option>
+                  <option value="Finance">Finance</option>
+                  <option value="Love & Relationships">Love & Relationships</option>
+                  <option value="Life Philosophy">Life Philosophy</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Direct Cover Image URL (Optional)</label>
+                <input
+                  type="url"
+                  value={editBookThumbUrl}
+                  onChange={(e) => setEditBookThumbUrl(e.target.value)}
+                  placeholder="https://... (ya neeche nayi photo chunein)"
+                  className="w-full border border-gray-200 rounded-xl p-2.5 outline-none focus:border-purple-500 text-xs font-semibold text-gray-800"
+                />
+              </div>
+
+              <div className="flex gap-3">
+                <div className="flex-1 border-2 border-dashed border-purple-200 rounded-xl p-4 text-center hover:bg-purple-50/40 transition-colors">
+                  <input type="file" accept="image/*" onChange={(e) => setEditBookThumbFile(e.target.files?.[0] || null)} className="hidden" id="editThumbUpload" />
+                  <label htmlFor="editThumbUpload" className="cursor-pointer flex flex-col items-center">
+                    <span className="text-2xl mb-1">🖼️</span>
+                    <span className="text-[10px] font-extrabold text-purple-700 line-clamp-1">
+                      {editBookThumbFile ? editBookThumbFile.name : "New Cover Photo"}
+                    </span>
+                  </label>
+                </div>
+                <div className="flex-1 border-2 border-dashed border-gray-200 rounded-xl p-4 text-center hover:bg-gray-50 transition-colors">
+                  <input type="file" accept="application/pdf" onChange={(e) => setEditBookPdfFile(e.target.files?.[0] || null)} className="hidden" id="editPdfUpload" />
+                  <label htmlFor="editPdfUpload" className="cursor-pointer flex flex-col items-center">
+                    <span className="text-2xl mb-1">📄</span>
+                    <span className="text-[10px] font-extrabold text-gray-600 line-clamp-1">
+                      {editBookPdfFile ? editBookPdfFile.name : "Replace PDF (Opt.)"}
+                    </span>
+                  </label>
+                </div>
+              </div>
+
+              <div className="flex gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setEditingBook(null)}
+                  className="flex-1 bg-gray-100 text-gray-700 font-bold p-3 rounded-xl hover:bg-gray-200 transition text-sm"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isUpdatingBook}
+                  className="flex-1 bg-purple-600 text-white font-bold p-3 rounded-xl hover:bg-purple-700 transition shadow-md text-sm"
+                >
+                  {isUpdatingBook ? "Updating..." : "Save Changes"}
+                </button>
+              </div>
             </form>
           </div>
         </div>
