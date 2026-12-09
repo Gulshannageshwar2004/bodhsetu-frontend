@@ -62,11 +62,11 @@ export default function PricingAndFooter({
               HD Full Detailed Handwritten Notes
             </h3>
             <div className="mt-3 mb-4">
-              <span className="text-3xl font-extrabold text-gray-900">₹59</span>
+              <span className="text-3xl font-extrabold text-gray-900">₹49</span>
               <span className="text-xs text-gray-500 font-bold"> / per Detailed PDF</span>
             </div>
             <ul className="text-xs text-gray-600 space-y-2.5 mb-6 font-medium flex-1">
-              <li>✓ HD full-length 100–300+ pages handwritten PDF</li>
+              <li>✓ HD full-length Detailed pages handwritten PDF</li>
               <li>✓ Complete unit-wise B.Tech syllabus coverage</li>
               <li>✓ Clear diagrams & solved numericals included</li>
               <li>✓ Instant online unlock after payment</li>
@@ -88,11 +88,11 @@ export default function PricingAndFooter({
               Yearly All-Branch Detailed Notes Plan
             </h3>
             <div className="mt-3 mb-4">
-              <span className="text-3xl font-extrabold">₹2,000</span>
+              <span className="text-3xl font-extrabold">₹499</span>
               <span className="text-xs text-purple-200 font-bold"> / Year</span>
             </div>
             <ul className="text-xs text-purple-100 space-y-2.5 mb-6 font-medium flex-1">
-              <li>✓ Unlock ALL 100–300+ pages HD detailed notes</li>
+              <li>✓ Unlock ALL fully HD detailed notes</li>
               <li>✓ CSE, CSE-DS, CSE-AIML, IT, ECE, ME, CE, EE</li>
               <li>✓ Unlimited detailed PDF downloads for 1 Year</li>
               <li>✓ All new semester detailed notes included</li>
