@@ -12,7 +12,7 @@ function PaymentContent() {
 
   const itemType = searchParams.get("type") || "note";
   const itemTitle = searchParams.get("title") || "HD Detailed Notes PDF";
-  const amount = Number(searchParams.get("amount") || (itemType === "premium" ? 499 : 59));
+  const amount = Number(searchParams.get("amount") || (itemType === "premium" ? 499 : 49));
   const emailParam = searchParams.get("email") || "";
   const returnUrl = searchParams.get("returnUrl") || "/";
 
