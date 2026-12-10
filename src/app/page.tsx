@@ -544,35 +544,53 @@ export default function DashboardPage() {
                     </div>
                   </div>
                   <div className="p-3 bg-white flex flex-col gap-2">
-                    <button type="button" onClick={() => handleRealDownload(book, "Book PDF")} className="w-full bg-blue-50 text-blue-700 text-center py-2 rounded-lg text-xs font-extrabold hover:bg-blue-100 transition-all shadow-sm flex items-center justify-center">⬇️ Read / Download (Free)</button>
-                    {isAdmin && (
-                      <div className="flex gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => openEditBookModal(book)}
-                          className="flex-1 text-purple-600 hover:text-white hover:bg-purple-600 text-[10px] font-bold py-1.5 rounded-md transition-colors border border-purple-200 flex items-center justify-center gap-1"
-                        >
-                          ✏️ Edit
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteBook(book.id)}
-                          className="flex-1 text-red-500 hover:text-white hover:bg-red-500 text-[10px] font-bold py-1.5 rounded-md transition-colors border border-red-100 flex items-center justify-center gap-1"
-                        >
-                          🗑️ Delete
-                        </button>
+                    <div className="flex items-center gap-2 mt-2 w-full">
+                      <a
+                        href={`https://bodhsetu-backend.onrender.com/api/books/file/${book.id}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-extrabold transition">
+                        👁️ Open
+                      </a>
+                      <a
+                        href={`https://bodhsetu-backend.onrender.com/api/books/file/${book.id}?download=1`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          // Agar purane button par koi onClick (jaise handleDownload / recordDownload) laga tha, toh use yahan call kar dena
+                          }}
+                          className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold shadow-sm transition">
+                          ⬇️ Download
+                      </a>
+                    </div>
+                        {isAdmin && (
+                          <div className="flex gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openEditBookModal(book)}
+                              className="flex-1 text-purple-600 hover:text-white hover:bg-purple-600 text-[10px] font-bold py-1.5 rounded-md transition-colors border border-purple-200 flex items-center justify-center gap-1"
+                            >
+                              ✏️ Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteBook(book.id)}
+                              className="flex-1 text-red-500 hover:text-white hover:bg-red-500 text-[10px] font-bold py-1.5 rounded-md transition-colors border border-red-100 flex items-center justify-center gap-1"
+                            >
+                              🗑️ Delete
+                            </button>
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </div>
-                </div>
-              ))}
+                    </div>
+                  ))}
             </div>
-          ) : (
+            ) : (
             <div className="bg-white rounded-3xl border border-dashed border-gray-300 p-10 text-center mt-6">
               <span className="text-4xl mb-3 block">📚</span><h4 className="font-extrabold text-gray-900 mb-1">Library is Empty</h4>
               <p className="text-sm text-gray-500 font-medium">Digital books will be added soon by the Admin.</p>
             </div>
-          )}
+            )}
         </div>
       );
     }
