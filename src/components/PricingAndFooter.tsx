@@ -53,7 +53,7 @@ export default function PricingAndFooter({
             </button>
           </div>
 
-          {/* Plan 2: Single HD Detailed Notes PDF (₹59) */}
+          {/* Plan 2: Single HD Detailed Notes PDF (₹19) */}
           <div className="border-2 border-indigo-500 rounded-2xl p-6 flex flex-col bg-white shadow-md relative">
             <span className="text-xs font-extrabold text-indigo-700 bg-indigo-100 px-3 py-1 rounded-full w-max mb-3">
               MOST POPULAR
@@ -62,7 +62,7 @@ export default function PricingAndFooter({
               HD Full Detailed Handwritten Notes
             </h3>
             <div className="mt-3 mb-4">
-              <span className="text-3xl font-extrabold text-gray-900">₹49</span>
+              <span className="text-3xl font-extrabold text-gray-900">₹19</span>
               <span className="text-xs text-gray-500 font-bold"> / per Detailed PDF</span>
             </div>
             <ul className="text-xs text-gray-600 space-y-2.5 mb-6 font-medium flex-1">
@@ -79,7 +79,7 @@ export default function PricingAndFooter({
             </button>
           </div>
 
-          {/* Plan 3: Yearly All-Branch Pass (₹2,000 / Year) */}
+          {/* Plan 3: Yearly All-Branch Pass (₹499 / Year) */}
           <div className="border border-purple-200 rounded-2xl p-6 flex flex-col bg-gradient-to-br from-purple-600 to-indigo-800 text-white shadow-md">
             <span className="text-xs font-extrabold text-purple-900 bg-white px-3 py-1 rounded-full w-max mb-3">
               YEARLY PASS
@@ -113,7 +113,7 @@ export default function PricingAndFooter({
           <div>
             <h4 className="font-extrabold text-gray-900 text-base">BodhSetu Digital Library</h4>
             <p className="text-xs text-gray-500 font-medium mt-0.5">
-              Free E-Books & HD Detailed Handwritten Engineering Notes • Support: gulasanak094@gmail.com
+              Free E-Books & HD Detailed Handwritten Engineering Notes and other  • Support: bodhsetusupport@gmail.com
             </p>
           </div>
           <div className="flex flex-wrap justify-center gap-4 text-xs font-bold text-purple-700">

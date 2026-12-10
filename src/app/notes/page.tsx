@@ -69,7 +69,7 @@ export default function NotesPage({ params }: { params: { branch: string, type: 
     formData.append("title", title);
     formData.append("subject", params.branch); // Branch name
     formData.append("category", params.type); // free या premium
-    formData.append("price", isPremium ? "49" : "0");
+    formData.append("price", isPremium ? "19" : "0");
     formData.append("file", uploadFile);
 
     try {
@@ -124,7 +124,7 @@ export default function NotesPage({ params }: { params: { branch: string, type: 
 
     if (isPremium) {
         // यहाँ आप अपना Razorpay Checkout फंक्शन कॉल करेंगे
-        alert(`Razorpay Payment for ₹${note.price || 49} will open here.`);
+        alert(`Razorpay Payment for ₹${note.price || 19} will open here.`);
     } else {
         // फ्री पीडीएफ सीधा ओपन करें
         window.open(note.file_path || "#", "_blank");
@@ -203,7 +203,7 @@ export default function NotesPage({ params }: { params: { branch: string, type: 
                             onClick={() => handleUserAction(note)}
                             className="w-full bg-indigo-600 text-white font-bold py-3 rounded-xl hover:bg-indigo-700 transition"
                         >
-                            Get Subscription (₹{note.price || 49})
+                            Get Subscription (₹{note.price || 19})
                         </button>
                         ) : (
                         <button 

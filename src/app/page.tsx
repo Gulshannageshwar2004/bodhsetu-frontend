@@ -93,14 +93,23 @@ export default function DashboardPage() {
     }
   };
 
-  const handleOpenRecentDownload = (note: any) => {
+  const handleOpenRecentDownload = async (note: any) => {
+    if (note?.status === "deleted") {
+      alert("⚠️ Admin ne ye PDF delete kar diya hai.");
+      return;
+    }
+
+    if (note?.status === "updated") {
+      alert("⚠️ Admin ne ye note update ya remove kar diya hai. Kripya Notes/Books section se latest PDF open karein.");
+      return;
+    }
+
     let targetUrl: string = note?.url || note?.file_url || note?.file_path || "";
 
     if (!targetUrl && note?.note_id) {
       targetUrl = `${API_BASE}/api/branch-notes/download/${note.note_id}`;
     }
 
-    // Fallback: match from loaded books if older entry has no saved URL
     if (!targetUrl && note?.title && allBooks.length > 0) {
       const cleanTitle = String(note.title).replace(/\.pdf$/i, "").trim().toLowerCase();
       const matchedBook = allBooks.find(
@@ -112,17 +121,27 @@ export default function DashboardPage() {
     }
 
     if (!targetUrl) {
-      alert("Is PDF ka link abhi available nahi hai (purani file server se remove ho chuki hogi).");
+      alert("⚠️ Admin ne ye PDF delete ya update kar diya hai.");
       return;
     }
 
-    // Attach auth token for protected branch-notes download endpoints
     if (targetUrl.includes("/api/branch-notes/download/")) {
       const token = authToken || localStorage.getItem("bodhsetu_auth_token");
       if (token && !targetUrl.includes("token=")) {
         const sep = targetUrl.includes("?") ? "&" : "?";
         targetUrl = `${targetUrl}${sep}token=${encodeURIComponent(token)}`;
       }
+    }
+
+    // Open karne se pehle 404 check karo taaki Not Found page na khule
+    try {
+      const check = await fetch(targetUrl, { method: "HEAD" });
+      if (check.status === 404) {
+        alert("⚠️ Admin ne ye PDF delete ya update kar diya hai. Kripya Notes/Books section se latest PDF open karein.");
+        return;
+      }
+    } catch {
+      // Network/CORS check skip hone par normal open try karega
     }
 
     window.open(targetUrl, "_blank", "noopener,noreferrer");
@@ -491,7 +510,7 @@ export default function DashboardPage() {
           <div className="flex justify-between items-center mb-6">
             <h3 className="text-xl md:text-2xl font-extrabold text-gray-900">Top Books Library</h3>
             {isAdmin && (
-               <button onClick={() => setShowBookUploadModal(true)} className="bg-blue-600 text-white px-4 py-2 rounded-xl text-sm font-bold shadow-md hover:bg-blue-700 transition-all flex items-center gap-2"><span>+</span> Upload Book</button>
+                <button onClick={() => setShowBookUploadModal(true)} className="bg-blue-600 text-white px-4 py-2 rounded-xl text-sm font-bold shadow-md hover:bg-blue-700 transition-all flex items-center gap-2"><span>+</span> Upload Book</button>
             )}
           </div>
           
@@ -637,39 +656,60 @@ export default function DashboardPage() {
           <button onClick={() => {setActiveTab('books'); setSelectedCategory(null); setSelectedField(null);}} className={`w-full flex items-center ${isSidebarOpen ? 'gap-3 px-5' : 'justify-center'} py-3 rounded-xl font-semibold transition-all ${activeTab === 'books' ? 'bg-purple-50 text-purple-700' : 'bg-transparent text-gray-600 hover:bg-purple-50 hover:text-purple-700'}`}>
             <span className="text-xl">📚</span>{isSidebarOpen && <span>Top Books Library</span>}
           </button>
+
+          <button
+            onClick={() => router.push('/pyq')}
+            className={`w-full flex items-center ${isSidebarOpen ? 'gap-3 px-5' : 'justify-center'} py-3 rounded-xl font-semibold transition-all bg-transparent text-gray-600 hover:bg-purple-50 hover:text-purple-700`}
+          >
+            <span className="text-xl">📝</span>
+            {isSidebarOpen && (
+              <span className="flex items-center justify-between flex-1">
+                <span>PYQ Papers</span>
+                <span className="text-[9px] font-extrabold bg-purple-100 text-purple-700 px-2 py-0.5 rounded-full">MP</span>
+              </span>
+            )}
+          </button>
+
         </nav>
       </aside>
 
       <div className="flex-1 flex flex-col h-full overflow-hidden bg-[#F4F7FE] transition-all duration-300">
-        <header className="h-20 bg-white/80 backdrop-blur-md flex items-center justify-between px-4 md:px-8 flex-shrink-0 z-10 border-b border-white/50 shadow-[0_2px_10px_rgba(0,0,0,0.01)]">
-          <div className="flex items-center">
-            <button onClick={() => {setIsSidebarOpen(true); if (window.innerWidth < 1280) setIsRightSidebarOpen(false);}} className="xl:hidden text-gray-600 text-3xl mr-4 hover:text-purple-700 transition-colors">☰</button>
+        <header className="h-20 bg-white/80 backdrop-blur-md flex items-center justify-between gap-3 px-4 md:px-8 flex-shrink-0 z-10 border-b border-white/50 shadow-[0_2px_10px_rgba(0,0,0,0.01)]">
+          {/* Left: Mobile Menu + Top Tabs */}
+          <div className="flex items-center shrink-0">
+            <button onClick={() => {setIsSidebarOpen(true); if (window.innerWidth < 1280) setIsRightSidebarOpen(false);}} className="xl:hidden text-gray-600 text-3xl mr-3 hover:text-purple-700 transition-colors">☰</button>
             <div className="hidden lg:flex items-center gap-2 bg-gray-50/50 p-1.5 rounded-2xl border border-gray-100">
-              <button onClick={() => {setActiveTab('dashboard'); setSelectedCategory(null); setSelectedField(null);}} className={`px-5 py-2 rounded-xl font-bold text-sm flex items-center gap-2 transition-colors ${activeTab === 'dashboard' ? 'bg-white shadow-sm text-purple-700' : 'text-gray-600 hover:text-purple-700'}`}>🏠 Dashboard</button>
-              <button onClick={() => {setActiveTab('notes'); setSelectedCategory(null); setSelectedField(null);}} className={`px-5 py-2 rounded-xl font-bold text-sm flex items-center gap-2 transition-colors ${activeTab === 'notes' ? 'bg-white shadow-sm text-purple-700' : 'text-gray-600 hover:text-purple-700'}`}>📄 Notes</button>
-              <button onClick={() => {setActiveTab('books'); setSelectedCategory(null); setSelectedField(null);}} className={`px-5 py-2 rounded-xl font-bold text-sm flex items-center gap-2 transition-colors ${activeTab === 'books' ? 'bg-white shadow-sm text-purple-700' : 'text-gray-600 hover:text-purple-700'}`}>📚 Books</button>
+              <button onClick={() => {setActiveTab('dashboard'); setSelectedCategory(null); setSelectedField(null);}} className={`px-4 py-2 rounded-xl font-bold text-sm flex items-center gap-2 transition-colors ${activeTab === 'dashboard' ? 'bg-white shadow-sm text-purple-700' : 'text-gray-600 hover:text-purple-700'}`}>🏠 Dashboard</button>
+              <button onClick={() => {setActiveTab('notes'); setSelectedCategory(null); setSelectedField(null);}} className={`px-4 py-2 rounded-xl font-bold text-sm flex items-center gap-2 transition-colors ${activeTab === 'notes' ? 'bg-white shadow-sm text-purple-700' : 'text-gray-600 hover:text-purple-700'}`}>📄 Notes</button>
+              <button onClick={() => {setActiveTab('books'); setSelectedCategory(null); setSelectedField(null);}} className={`px-4 py-2 rounded-xl font-bold text-sm flex items-center gap-2 transition-colors ${activeTab === 'books' ? 'bg-white shadow-sm text-purple-700' : 'text-gray-600 hover:text-purple-700'}`}>📚 Books</button>
             </div>
           </div>
 
-          <div className="flex items-center gap-4 lg:gap-6 flex-1 justify-end">
-            <div className="relative w-full max-w-[130px] sm:max-w-xs lg:max-w-sm mr-2 md:mr-0">
-              <span className="absolute left-2.5 md:left-3.5 top-2 md:top-2.5 text-gray-400 text-xs md:text-sm">🔍</span>
-              <input type="text" placeholder="Search..." className="w-full bg-gray-50 border border-gray-200 rounded-full px-3 py-1.5 md:px-4 md:py-2.5 pl-8 md:pl-10 outline-none focus:border-purple-400 focus:bg-white focus:ring-4 focus:ring-purple-50 transition-all text-xs md:text-sm text-gray-800 shadow-sm" />
+          {/* Center: Search Bar */}
+          <div className="flex-1 flex justify-center px-2 md:px-6 min-w-0">
+            <div className="relative w-full max-w-md">
+              <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 text-xs md:text-sm">🔍</span>
+              <input
+                type="text"
+                placeholder="Search notes, books..."
+                className="w-full bg-gray-50 border border-gray-200 rounded-full px-4 py-2 md:py-2.5 pl-9 md:pl-10 outline-none focus:border-purple-400 focus:bg-white focus:ring-4 focus:ring-purple-50 transition-all text-xs md:text-sm text-gray-800 shadow-sm"
+              />
             </div>
+          </div>
 
+          {/* Right: Profile / Login */}
+          <div className="flex items-center shrink-0">
             {isLoggedIn ? (
-              <div className="flex items-center gap-4">
-                <div onClick={() => setIsRightSidebarOpen(!isRightSidebarOpen)} className="flex items-center gap-3 cursor-pointer hover:opacity-80 transition bg-white xl:bg-transparent p-1 xl:p-0 rounded-full xl:rounded-none shadow-sm xl:shadow-none">
-                  <div className="w-9 h-9 md:w-10 md:h-10 bg-[#7638ff] text-white rounded-full flex items-center justify-center font-bold text-lg shadow-sm overflow-hidden">
-                    {profileImage ? <img src={profileImage} alt="Profile" className="w-full h-full object-cover" /> : userName.charAt(0).toUpperCase()}
-                  </div>
-                  <div className="hidden md:flex flex-col text-[13px] font-bold text-gray-800 leading-tight">
-                    <span>{userName.split(' ')[0]}</span><span className="flex items-center gap-1 text-gray-500 text-[10px]">Profile ▼</span>
-                  </div>
+              <div onClick={() => setIsRightSidebarOpen(!isRightSidebarOpen)} className="flex items-center gap-3 cursor-pointer hover:opacity-80 transition bg-white xl:bg-transparent p-1 xl:p-0 rounded-full xl:rounded-none shadow-sm xl:shadow-none">
+                <div className="w-9 h-9 md:w-10 md:h-10 bg-[#7638ff] text-white rounded-full flex items-center justify-center font-bold text-lg shadow-sm overflow-hidden">
+                  {profileImage ? <img src={profileImage} alt="Profile" className="w-full h-full object-cover" /> : userName.charAt(0).toUpperCase()}
+                </div>
+                <div className="hidden md:flex flex-col text-[13px] font-bold text-gray-800 leading-tight">
+                  <span>{userName.split(' ')[0]}</span><span className="flex items-center gap-1 text-gray-500 text-[10px]">Profile ▼</span>
                 </div>
               </div>
             ) : (
-              <button onClick={() => setShowLoginModal(true)} className="px-4 py-2 sm:px-6 sm:py-2.5 bg-purple-700 text-white font-bold rounded-xl hover:bg-purple-800 transition-colors shadow-md text-sm sm:text-base">Login / Sign Up</button>
+              <button onClick={() => setShowLoginModal(true)} className="px-4 py-2 sm:px-6 sm:py-2.5 bg-purple-700 text-white font-bold rounded-xl hover:bg-purple-800 transition-colors shadow-md text-xs sm:text-sm whitespace-nowrap">Login / Sign Up</button>
             )}
           </div>
         </header>
@@ -686,12 +726,12 @@ export default function DashboardPage() {
 
             <div className={`fixed top-0 right-0 h-full z-50 w-[85%] sm:w-[360px] xl:w-[320px] flex-shrink-0 bg-[#F4F7FE] shadow-2xl xl:shadow-[-4px_0_24px_rgba(0,0,0,0.05)] p-5 sm:p-6 overflow-y-auto scrollbar-hide transition-transform duration-300 flex flex-col gap-4 ${isRightSidebarOpen ? 'translate-x-0' : 'translate-x-full'}`}>
               <div className="flex justify-between items-center mb-2 border-b border-gray-100 pb-3">
-                 <h2 className="text-xl font-extrabold text-gray-800">My Account</h2>
-                 <button 
-                   onClick={() => setIsRightSidebarOpen(false)} 
-                   className="bg-red-50 text-red-600 border border-red-100 px-3 py-1.5 rounded-lg flex items-center gap-1 hover:bg-red-500 hover:text-white transition-all shadow-sm font-bold text-sm">
-                   <span>✕</span>
-                 </button>
+                  <h2 className="text-xl font-extrabold text-gray-800">My Account</h2>
+                  <button 
+                    onClick={() => setIsRightSidebarOpen(false)} 
+                    className="bg-red-50 text-red-600 border border-red-100 px-3 py-1.5 rounded-lg flex items-center gap-1 hover:bg-red-500 hover:text-white transition-all shadow-sm font-bold text-sm">
+                    <span>✕</span>
+                  </button>
               </div>
 
               <div className="bg-white rounded-3xl border border-gray-100 shadow-[0_2px_15px_rgba(0,0,0,0.02)] p-5 relative mt-2">

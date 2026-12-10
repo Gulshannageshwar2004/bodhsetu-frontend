@@ -15,7 +15,7 @@ interface NoteItem {
   file_size?: string;
   pdf_link?: string | null;
   file_path?: string;
-  thumbnail_path?: string;
+  thumbnail_path?: string | null;
 }
 
 interface PurchasedItem {
@@ -35,11 +35,22 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
   const [unlockedTitles, setUnlockedTitles] = useState<string[]>([]);
 
   const [notes, setNotes] = useState<NoteItem[]>([]);
+  const [brokenThumbs, setBrokenThumbs] = useState<Record<number, boolean>>({});
   const [isLoading, setIsLoading] = useState(true);
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [thumbnailFile, setThumbnailFile] = useState<File | null>(null);
   const [isUploading, setIsUploading] = useState(false);
+
+  // Admin Edit Note Modal states
+  const [editingNote, setEditingNote] = useState<NoteItem | null>(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editPages, setEditPages] = useState("0");
+  const [editPrice, setEditPrice] = useState("49");
+  const [editThumbUrl, setEditThumbUrl] = useState("");
+  const [editThumbFile, setEditThumbFile] = useState<File | null>(null);
+  const [editPdfFile, setEditPdfFile] = useState<File | null>(null);
+  const [isUpdatingNote, setIsUpdatingNote] = useState(false);
 
   useEffect(() => {
     const savedEmail = localStorage.getItem("bodhsetu_user_email");
@@ -137,7 +148,7 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
 
     const title = titleInput.value.trim();
     const pages = pagesInput?.value || "0";
-    const price = isPremium ? priceInput?.value || "59" : "0";
+    const price = isPremium ? priceInput?.value || "19" : "0";
 
     formData.append("title", title);
     formData.append("branch", params.branch);
@@ -171,6 +182,80 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
       alert("Error connecting to server. Render backend wake-up ho raha hoga, 10 sec baad dobara try karo.");
     } finally {
       setIsUploading(false);
+    }
+  };
+
+  const openEditNoteModal = (note: NoteItem) => {
+    setEditingNote(note);
+    setEditTitle(note.title || "");
+    setEditPages(String(note.pages ?? 0));
+    setEditPrice(String(note.price && note.price > 0 ? note.price : 19));
+    setEditThumbUrl(
+      note.thumbnail_path && !String(note.thumbnail_path).startsWith("data:")
+        ? note.thumbnail_path
+        : ""
+    );
+    setEditThumbFile(null);
+    setEditPdfFile(null);
+  };
+
+  const handleAdminNoteUpdate = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!editingNote) return;
+
+    const token = authToken || localStorage.getItem("bodhsetu_auth_token");
+    if (!token) {
+      return alert("Session expired. Please Logout and Login again from Dashboard.");
+    }
+
+    setIsUpdatingNote(true);
+
+    const formData = new FormData();
+    formData.append("title", editTitle.trim());
+    formData.append("pages", editPages || "0");
+    if (isPremium) {
+      formData.append("price", editPrice || "19");
+    }
+    formData.append("admin_email", userEmail || "");
+
+    if (editThumbFile) {
+      formData.append("thumbnail", editThumbFile);
+    } else if (editThumbUrl.trim() && editThumbUrl.trim() !== editingNote.thumbnail_path) {
+      formData.append("thumbnail_url", editThumbUrl.trim());
+    }
+
+    if (editPdfFile) {
+      formData.append("file", editPdfFile);
+    }
+
+    try {
+      const res = await fetch(`${API_BASE}/api/branch-notes/${editingNote.id}`, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${token}` },
+        body: formData,
+      });
+      const data = await res.json();
+
+      if (res.ok && data.note) {
+        setNotes((prev) =>
+          prev.map((n) => (n.id === data.note.id ? data.note : n))
+        );
+        setBrokenThumbs((prev) => {
+          const next = { ...prev };
+          delete next[data.note.id];
+          return next;
+        });
+        setEditingNote(null);
+        setEditThumbFile(null);
+        setEditPdfFile(null);
+        alert("Note Updated Successfully! ✅");
+      } else {
+        alert(data.error || data.detail || "Update failed");
+      }
+    } catch {
+      alert("Error connecting to server. Render backend wake-up ho raha hoga, 10 sec baad dobara try karo.");
+    } finally {
+      setIsUpdatingNote(false);
     }
   };
 
@@ -212,9 +297,13 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
       return;
     }
 
-    const fileUrl = isPremium
-      ? `${API_BASE}/api/branch-notes/download/${note.id}?token=${encodeURIComponent(token)}`
+    const savedUrl = isPremium
+      ? `${API_BASE}/api/branch-notes/download/${note.id}`
       : note.pdf_link || note.file_path || `${API_BASE}/api/branch-notes/download/${note.id}`;
+
+    const openUrl = isPremium
+      ? `${API_BASE}/api/branch-notes/download/${note.id}?token=${encodeURIComponent(token)}`
+      : savedUrl;
 
     if (userEmail) {
       const fileTitle = note.title.endsWith(".pdf") ? note.title : `${note.title}.pdf`;
@@ -226,11 +315,14 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
           title: fileTitle,
           size: note.file_size || "PDF",
           type: isPremium ? "Premium Note" : "Free Note",
+          url: savedUrl,
+          note_id: note.id,
+          is_premium: isPremium,
         }),
       }).catch(() => {});
     }
 
-    window.open(fileUrl, "_blank", "noopener,noreferrer");
+    window.open(openUrl, "_blank", "noopener,noreferrer");
   };
 
   const isNoteUnlocked = (note: NoteItem) => {
@@ -251,7 +343,7 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
       return;
     }
 
-    const notePrice = note.price && note.price > 0 ? note.price : 59;
+    const notePrice = note.price && note.price > 0 ? note.price : 19;
     const query = new URLSearchParams({
       type: "note",
       title: note.title,
@@ -291,7 +383,7 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
               </div>
               <p className="text-gray-500 text-xs mt-1 hidden sm:block">
                 {isPremium
-                  ? "HD full detailed 100–300+ pages exam-ready study material (₹59/PDF)"
+                  ? "HD full detailed Full Chapter pages exam-ready study material (₹19/PDF)"
                   : "Quick revision & short summary notes (Free)"}
               </p>
             </div>
@@ -312,10 +404,10 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
           <div className="mb-6 bg-gradient-to-r from-indigo-600 to-purple-700 text-white rounded-2xl p-4 md:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-sm">
             <div>
               <h2 className="font-extrabold text-sm md:text-base">
-                👑 Need HD Full Detailed 100–300+ Pages Handwritten Notes?
+                👑 Need HD Full Detailed  Pro Pages Handwritten Notes?
               </h2>
               <p className="text-xs text-indigo-100 mt-0.5">
-                Free section mein short/revision notes hain. Complete chapter-wise HD detailed PDFs (₹59/PDF) Premium section mein milengi.
+                Free section mein short/revision notes hain. Complete chapter-wise HD detailed PDFs (₹19/PDF) Premium section mein milengi.
               </p>
             </div>
             <button
@@ -338,8 +430,9 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
               {notes.map((note) => {
                 const unlocked = isNoteUnlocked(note);
-                const notePrice = note.price && note.price > 0 ? note.price : 59;
+                const notePrice = note.price && note.price > 0 ? note.price : 49;
                 const freePreviewUrl = note.pdf_link || note.file_path;
+                const showThumbnail = Boolean(note.thumbnail_path) && !brokenThumbs[note.id];
 
                 return (
                   <div
@@ -351,11 +444,28 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
                       onClick={() => handleUserAction(note)}
                       className="w-full h-44 bg-gray-50 rounded-xl mb-4 overflow-hidden relative border border-gray-100 cursor-pointer"
                     >
-                      {note.thumbnail_path ? (
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          title="Edit Note & Thumbnail"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openEditNoteModal(note);
+                          }}
+                          className="absolute top-2 left-2 z-30 w-7 h-7 bg-white/95 hover:bg-purple-600 hover:text-white text-purple-700 rounded-full flex items-center justify-center text-xs shadow-md transition-colors cursor-pointer"
+                        >
+                          ✏️
+                        </button>
+                      )}
+
+                      {showThumbnail ? (
                         <>
                           <img
-                            src={note.thumbnail_path}
+                            src={note.thumbnail_path as string}
                             alt={note.title}
+                            onError={() =>
+                              setBrokenThumbs((prev) => ({ ...prev, [note.id]: true }))
+                            }
                             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                           />
                           {!unlocked && (
@@ -389,18 +499,22 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
                         <div className="w-full h-full bg-gradient-to-br from-indigo-50 to-purple-100 flex flex-col items-center justify-center p-4 text-center">
                           <span className="text-3xl mb-1.5">{unlocked ? "📄" : "🔒"}</span>
                           <span className="text-xs font-extrabold text-indigo-900">
-                            HD Full Detailed Notes
+                            {isPremium ? "HD Full Detailed Notes" : "Handwritten Study Notes"}
                           </span>
                           {note.pages && note.pages > 0 ? (
                             <span className="text-[11px] font-bold text-indigo-600 mt-1">
-                              {note.pages} Pages Detailed PDF
+                              {note.pages} Pages PDF
                             </span>
                           ) : (
                             <span className="text-[11px] font-bold text-indigo-600 mt-1">
                               {unlocked ? "Click to Open PDF" : `Click to Unlock for ₹${notePrice}`}
                             </span>
                           )}
-                          <div className="absolute top-2 right-2 bg-indigo-600 text-white text-[10px] font-extrabold px-2 py-0.5 rounded shadow-sm">
+                          <div
+                            className={`absolute top-2 right-2 text-white text-[10px] font-extrabold px-2 py-0.5 rounded shadow-sm ${
+                              unlocked ? "bg-red-500" : "bg-indigo-600"
+                            }`}
+                          >
                             {unlocked ? "PDF" : `₹${notePrice}`}
                           </div>
                         </div>
@@ -443,12 +557,22 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
                       )}
 
                       {isAdmin && (
-                        <button
-                          onClick={() => handleDelete(note.id)}
-                          className="w-full text-red-500 text-[10px] font-bold py-2 border border-red-50 rounded-lg hover:bg-red-50 transition mt-1 cursor-pointer"
-                        >
-                          🗑️ Delete PDF
-                        </button>
+                        <div className="flex gap-1.5 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => openEditNoteModal(note)}
+                            className="flex-1 text-purple-600 hover:text-white hover:bg-purple-600 text-[10px] font-bold py-2 border border-purple-200 rounded-lg transition cursor-pointer flex items-center justify-center gap-1"
+                          >
+                            ✏️ Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(note.id)}
+                            className="flex-1 text-red-500 hover:text-white hover:bg-red-500 text-[10px] font-bold py-2 border border-red-100 rounded-lg transition cursor-pointer flex items-center justify-center gap-1"
+                          >
+                            🗑️ Delete
+                          </button>
+                        </div>
                       )}
                     </div>
                   </div>
@@ -521,7 +645,7 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
                         required
                         type="number"
                         min="1"
-                        defaultValue="59"
+                        defaultValue="19"
                         className="w-full border border-gray-200 rounded-xl p-3 text-sm outline-none focus:border-purple-500 font-medium"
                       />
                     </div>
@@ -573,6 +697,140 @@ export default function NotesPage({ params }: { params: { branch: string; type: 
                 >
                   {isUploading ? "Uploading..." : "Upload Note"}
                 </button>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* ADMIN EDIT NOTE MODAL (✏️ PENCIL) */}
+        {editingNote && (
+          <div
+            className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+            onClick={() => setEditingNote(null)}
+          >
+            <div
+              className="bg-white p-6 rounded-3xl shadow-2xl max-w-md w-full relative animate-fade-in"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                onClick={() => setEditingNote(null)}
+                className="absolute top-4 right-4 text-gray-400 font-bold hover:text-gray-800 text-xl"
+              >
+                ✕
+              </button>
+              <h2 className="text-xl font-extrabold text-gray-900 mb-1 flex items-center gap-2">
+                ✏️ Edit Note
+              </h2>
+              <p className="text-xs text-gray-500 font-medium mb-4">
+                Thumbnail, Title, Pages ya PDF update karein (saved permanently).
+              </p>
+
+              <form onSubmit={handleAdminNoteUpdate} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">PDF Title</label>
+                  <input
+                    required
+                    type="text"
+                    value={editTitle}
+                    onChange={(e) => setEditTitle(e.target.value)}
+                    className="w-full border border-gray-200 rounded-xl p-2.5 text-sm outline-none focus:border-purple-500 font-bold text-gray-800"
+                  />
+                </div>
+
+                <div className="flex gap-3">
+                  <div className="flex-1">
+                    <label className="block text-xs font-bold text-gray-700 mb-1">
+                      Total Pages
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={editPages}
+                      onChange={(e) => setEditPages(e.target.value)}
+                      className="w-full border border-gray-200 rounded-xl p-2.5 text-sm outline-none focus:border-purple-500 font-bold text-gray-800"
+                    />
+                  </div>
+
+                  {isPremium && (
+                    <div className="flex-1">
+                      <label className="block text-xs font-bold text-gray-700 mb-1">
+                        Price (₹)
+                      </label>
+                      <input
+                        required
+                        type="number"
+                        min="1"
+                        value={editPrice}
+                        onChange={(e) => setEditPrice(e.target.value)}
+                        className="w-full border border-gray-200 rounded-xl p-2.5 text-sm outline-none focus:border-purple-500 font-bold text-gray-800"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">
+                    Direct Cover Image URL (Optional)
+                  </label>
+                  <input
+                    type="url"
+                    value={editThumbUrl}
+                    onChange={(e) => setEditThumbUrl(e.target.value)}
+                    placeholder="https://... (ya neeche nayi photo chunein)"
+                    className="w-full border border-gray-200 rounded-xl p-2.5 text-xs outline-none focus:border-purple-500 font-semibold text-gray-800"
+                  />
+                </div>
+
+                <div className="flex gap-3">
+                  <div className="flex-1 border-2 border-dashed border-purple-200 rounded-xl p-4 text-center hover:bg-purple-50/40 transition">
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => setEditThumbFile(e.target.files?.[0] || null)}
+                      className="hidden"
+                      id="editNoteThumbUpload"
+                    />
+                    <label htmlFor="editNoteThumbUpload" className="cursor-pointer flex flex-col items-center">
+                      <span className="text-2xl mb-1">🖼️</span>
+                      <span className="text-[10px] font-extrabold text-purple-700 line-clamp-1">
+                        {editThumbFile ? editThumbFile.name : "New Cover Photo"}
+                      </span>
+                    </label>
+                  </div>
+
+                  <div className="flex-1 border-2 border-dashed border-gray-200 rounded-xl p-4 text-center hover:bg-gray-50 transition">
+                    <input
+                      type="file"
+                      accept=".pdf,application/pdf"
+                      onChange={(e) => setEditPdfFile(e.target.files?.[0] || null)}
+                      className="hidden"
+                      id="editNotePdfUpload"
+                    />
+                    <label htmlFor="editNotePdfUpload" className="cursor-pointer flex flex-col items-center">
+                      <span className="text-2xl mb-1">📄</span>
+                      <span className="text-[10px] font-extrabold text-gray-600 line-clamp-1">
+                        {editPdfFile ? editPdfFile.name : "Replace PDF (Opt.)"}
+                      </span>
+                    </label>
+                  </div>
+                </div>
+
+                <div className="flex gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setEditingNote(null)}
+                    className="flex-1 bg-gray-100 text-gray-700 font-bold p-3 rounded-xl text-sm hover:bg-gray-200 transition cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isUpdatingNote}
+                    className="flex-1 bg-purple-600 text-white font-bold p-3 rounded-xl text-sm hover:bg-purple-700 transition shadow-md cursor-pointer"
+                  >
+                    {isUpdatingNote ? "Updating..." : "Save Changes"}
+                  </button>
+                </div>
               </form>
             </div>
           </div>
