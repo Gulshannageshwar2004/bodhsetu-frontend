@@ -1,6 +1,7 @@
 import React from "react";
 import type { Metadata } from "next";
 import "./globals.css";
+import AnalyticsTracker from "../components/AnalyticsTracker";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://bodhsetu.in"),
@@ -22,11 +23,11 @@ export const metadata: Metadata = {
     "CSE notes pdf",
     "semester exam notes",
     "love story books",
-    "phsycology books",
-    "sabse imotional books",
-    "rgpv nots",
-    "pyq btech",
-    "free e-book online dowload",
+    "psychology books",
+    "emotional books",
+    "RGPV notes",
+    "RGPV PYQ btech",
+    "free ebook online download",
   ],
   alternates: {
     canonical: "https://bodhsetu.in",
@@ -64,6 +65,7 @@ export default function RootLayout({
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
         />
+        <AnalyticsTracker />
         {children}
       </body>
     </html>

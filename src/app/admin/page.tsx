@@ -2,20 +2,21 @@
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
+import AdminAnalyticsView from "../../components/AdminAnalyticsView";
 
 const API_BASE = "https://bodhsetu-backend.onrender.com";
 const ADMIN_TOKEN_KEY = "bodhsetu_admin_token";
 const ADMIN_PROFILE_KEY = "bodhsetu_admin_profile";
 
 const BRANCHES = [
-  { slug: "cse", label: "CSE" },
-  { slug: "cse-ds", label: "CSE-DS" },
-  { slug: "cse-aiml", label: "CSE-AIML" },
-  { slug: "it", label: "IT" },
-  { slug: "ece", label: "ECE" },
-  { slug: "me", label: "ME" },
-  { slug: "ce", label: "CE" },
-  { slug: "ee", label: "EE" },
+    { slug: "cse", label: "CSE" },
+    { slug: "cse-ds", label: "CSE-DS" },
+    { slug: "cse-aiml", label: "CSE-AIML" },
+    { slug: "it", label: "IT" },
+    { slug: "ece", label: "ECE" },
+    { slug: "me", label: "ME" },
+    { slug: "ce", label: "CE" },
+    { slug: "ee", label: "EE" },
 ];
 
 const BOOK_CATEGORIES = [
@@ -1528,117 +1529,76 @@ export default function AdminDashboardPage() {
             </div>
           )}
 
-          {/* ================= 6. LIVE ANALYTICS TAB ================= */}
-          {activeTab === "analytics" && (
-            <div className="space-y-5">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                {/* Premium vs Free Conversion */}
-                <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-sm">
-                  <h3 className="text-base font-extrabold text-[#0A1944] mb-4">👑 Premium vs Free Students</h3>
-                  <div className="space-y-4">
-                    <div>
-                      <div className="flex justify-between text-xs font-bold mb-1.5">
-                        <span className="text-amber-700">Yearly Premium Users (₹499/yr)</span>
-                        <span>{overview.premium_users} ({premiumPercent}%)</span>
-                      </div>
-                      <div className="w-full h-3 bg-slate-100 rounded-full overflow-hidden">
-                        <div className="h-full bg-amber-500 rounded-full" style={{ width: `${premiumPercent}%` }} />
-                      </div>
-                    </div>
-                    <div>
-                      <div className="flex justify-between text-xs font-bold mb-1.5">
-                        <span className="text-slate-600">Free Registered Students</span>
-                        <span>{freeUsersCount} ({100 - premiumPercent}%)</span>
-                      </div>
-                      <div className="w-full h-3 bg-slate-100 rounded-full overflow-hidden">
-                        <div className="h-full bg-blue-600 rounded-full" style={{ width: `${100 - premiumPercent}%` }} />
-                      </div>
-                    </div>
-                  </div>
-                  <div className="mt-5 pt-4 border-t border-slate-100 flex items-center justify-between">
-                    <span className="text-xs font-bold text-slate-500">Estimated Total Revenue</span>
-                    <span className="text-lg font-extrabold text-green-700">₹{estRevenue.toLocaleString("en-IN")}</span>
-                  </div>
-                </div>
-
-                {/* Content Distribution */}
-                <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-sm">
-                  <h3 className="text-base font-extrabold text-[#0A1944] mb-4">📚 Branch-wise Content Count</h3>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    {branchStats.map((b) => (
-                      <div key={b.label} className="p-3 rounded-2xl bg-[#F6F9FF] border border-slate-200/70 text-center">
-                        <p className="text-xs font-extrabold text-[#0A1944]">{b.label}</p>
-                        <p className="text-lg font-extrabold text-blue-600 mt-1">{b.totalNotes}</p>
-                        <p className="text-[10px] font-bold text-slate-500">Notes ({b.premiumNotes} HD)</p>
-                        <p className="text-[10px] font-bold text-purple-600 mt-0.5">{b.pyqs} PYQs</p>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* ================= 7. ADMIN PROFILE & SECURITY SETTINGS ================= */}
-          {activeTab === "settings" && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-sm">
-                <h2 className="text-lg font-extrabold text-[#0A1944] mb-1">⚙️ Admin Profile</h2>
-                <p className="text-xs text-slate-500 mb-5">Apna Admin Panel display name aur avatar photo update karein.</p>
-
-                <form onSubmit={handleSaveAdminProfile} className="space-y-4">
-                  <div className="flex items-center gap-4">
-                    <div className="w-16 h-16 rounded-2xl bg-[#0A1944] text-white flex items-center justify-center text-2xl font-extrabold overflow-hidden shrink-0">
-                      {adminAvatar ? (
-                        <img src={adminAvatar} alt="Admin" className="w-full h-full object-cover" />
-                      ) : (
-                        adminName.charAt(0).toUpperCase()
-                      )}
-                    </div>
-                    <label className="bg-[#F3F6FD] hover:bg-blue-50 border border-slate-200 px-4 py-2 rounded-xl text-xs font-extrabold text-blue-700 cursor-pointer">
-                      📷 Change Photo
-                      <input type="file" accept="image/*" className="hidden" onChange={handleAvatarChange} />
-                    </label>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Display Name</label>
-                    <input
-                      value={adminName}
-                      onChange={(e) => setAdminName(e.target.value)}
-                      className="w-full border border-slate-200 rounded-xl p-2.5 text-sm font-bold outline-none focus:border-blue-500"
+            {/* ================= 6. LIVE ANALYTICS TAB ================= */}
+                    {activeTab === "analytics" && adminToken && (
+                    <AdminAnalyticsView
+                        adminToken={adminToken}
+                        totalUsers={overview.total_users}
+                        premiumUsers={overview.premium_users}
+                        branchStats={branchStats}
                     />
-                  </div>
+                    )}
 
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Verified Admin Email</label>
-                    <input
-                      disabled
-                      value={adminEmail}
-                      className="w-full bg-slate-100 border border-slate-200 rounded-xl p-2.5 text-sm font-semibold text-slate-500"
-                    />
-                  </div>
+            {/* ================= 7. ADMIN PROFILE & SECURITY SETTINGS ================= */}
+            {activeTab === "settings" && (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-sm">
+                    <h2 className="text-lg font-extrabold text-[#0A1944] mb-1">⚙️ Admin Profile</h2>
+                    <p className="text-xs text-slate-500 mb-5">Apna Admin Panel display name aur avatar photo update karein.</p>
 
-                  {profileSavedMsg && <p className="text-xs font-extrabold text-green-600">{profileSavedMsg}</p>}
+                    <form onSubmit={handleSaveAdminProfile} className="space-y-4">
+                    <div className="flex items-center gap-4">
+                        <div className="w-16 h-16 rounded-2xl bg-[#0A1944] text-white flex items-center justify-center text-2xl font-extrabold overflow-hidden shrink-0">
+                        {adminAvatar ? (
+                            <img src={adminAvatar} alt="Admin" className="w-full h-full object-cover" />
+                        ) : (
+                            adminName.charAt(0).toUpperCase()
+                        )}
+                        </div>
+                        <label className="bg-[#F3F6FD] hover:bg-blue-50 border border-slate-200 px-4 py-2 rounded-xl text-xs font-extrabold text-blue-700 cursor-pointer">
+                        📷 Change Photo
+                        <input type="file" accept="image/*" className="hidden" onChange={handleAvatarChange} />
+                        </label>
+                    </div>
 
-                  <button className="bg-[#1A65F1] hover:bg-blue-700 text-white text-xs font-extrabold px-5 py-2.5 rounded-xl shadow-sm cursor-pointer">
-                    Save Profile
-                  </button>
-                </form>
-              </div>
+                    <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Display Name</label>
+                        <input
+                        value={adminName}
+                        onChange={(e) => setAdminName(e.target.value)}
+                        className="w-full border border-slate-200 rounded-xl p-2.5 text-sm font-bold outline-none focus:border-blue-500"
+                        />
+                    </div>
 
-              <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-sm space-y-3">
-                <h2 className="text-lg font-extrabold text-[#0A1944]">🛡️ Security Status</h2>
-                <p className="text-xs text-slate-500">Tumhara Admin Console enterprise-grade protection par chal raha hai:</p>
-                <div className="space-y-2.5 pt-2 text-xs font-bold text-slate-700">
-                  <div className="p-3 rounded-xl bg-green-50 border border-green-200 text-green-800">✅ Dedicated Password Auth (Student login se 100% alag)</div>
-                  <div className="p-3 rounded-xl bg-green-50 border border-green-200 text-green-800">✅ Brute-Force Rate Limiting (5 failed attempts = 15 min lock)</div>
-                  <div className="p-3 rounded-xl bg-green-50 border border-green-200 text-green-800">✅ Signed HMAC-SHA256 Admin Token (7-day expiry)</div>
-                  <div className="p-3 rounded-xl bg-green-50 border border-green-200 text-green-800">✅ PDF Magic-Header Verification & Private Premium Folder</div>
+                    <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Verified Admin Email</label>
+                        <input
+                        disabled
+                        value={adminEmail}
+                        className="w-full bg-slate-100 border border-slate-200 rounded-xl p-2.5 text-sm font-semibold text-slate-500"
+                        />
+                    </div>
+
+                    {profileSavedMsg && <p className="text-xs font-extrabold text-green-600">{profileSavedMsg}</p>}
+
+                    <button className="bg-[#1A65F1] hover:bg-blue-700 text-white text-xs font-extrabold px-5 py-2.5 rounded-xl shadow-sm cursor-pointer">
+                        Save Profile
+                    </button>
+                    </form>
                 </div>
-              </div>
-            </div>
-          )}
+
+                <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-sm space-y-3">
+                    <h2 className="text-lg font-extrabold text-[#0A1944]">🛡️ Security Status</h2>
+                    <p className="text-xs text-slate-500">Tumhara Admin Console enterprise-grade protection par chal raha hai:</p>
+                    <div className="space-y-2.5 pt-2 text-xs font-bold text-slate-700">
+                    <div className="p-3 rounded-xl bg-green-50 border border-green-200 text-green-800">✅ Dedicated Password Auth (Student login se 100% alag)</div>
+                    <div className="p-3 rounded-xl bg-green-50 border border-green-200 text-green-800">✅ Brute-Force Rate Limiting (5 failed attempts = 15 min lock)</div>
+                    <div className="p-3 rounded-xl bg-green-50 border border-green-200 text-green-800">✅ Signed HMAC-SHA256 Admin Token (7-day expiry)</div>
+                    <div className="p-3 rounded-xl bg-green-50 border border-green-200 text-green-800">✅ PDF Magic-Header Verification & Private Premium Folder</div>
+                    </div>
+                </div>
+                </div>
+            )}
         </main>
       </div>
 
