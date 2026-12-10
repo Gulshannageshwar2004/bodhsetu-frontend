@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 
 const API_BASE = "https://bodhsetu-backend.onrender.com";
 
-    interface CollegeItem {
+interface CollegeItem {
     id: string;
     name: string;
     shortName: string;
@@ -171,9 +171,12 @@ const API_BASE = "https://bodhsetu-backend.onrender.com";
     const [selectedBranch, setSelectedBranch] = useState<string>("CSE");
     const [selectedSem, setSelectedSem] = useState<string>("All Sem");
 
-    // PYQ list states
+    // PYQ list & viewer states
     const [pyqs, setPyqs] = useState<PyqItem[]>([]);
     const [isLoadingPyqs, setIsLoadingPyqs] = useState(false);
+    const [viewingPyq, setViewingPyq] = useState<PyqItem | null>(null);
+    const [downloadingId, setDownloadingId] = useState<number | null>(null);
+    const [isMobileView, setIsMobileView] = useState(false);
 
     // Admin Upload Modal states
     const [showUploadModal, setShowUploadModal] = useState(false);
@@ -194,6 +197,14 @@ const API_BASE = "https://bodhsetu-backend.onrender.com";
     const [editSemester, setEditSemester] = useState("Sem 1");
     const [editFile, setEditFile] = useState<File | null>(null);
     const [isUpdating, setIsUpdating] = useState(false);
+
+    // Detect screen size for optimal PDF preview rendering
+    useEffect(() => {
+        const checkMobile = () => setIsMobileView(window.innerWidth < 768);
+        checkMobile();
+        window.addEventListener("resize", checkMobile);
+        return () => window.removeEventListener("resize", checkMobile);
+    }, []);
 
     // Verify admin via backend token on load
     useEffect(() => {
@@ -405,6 +416,7 @@ const API_BASE = "https://bodhsetu-backend.onrender.com";
         const data = await res.json();
         if (res.ok && !data.error) {
             setPyqs((prev) => prev.filter((item) => item.id !== pyqId));
+            if (viewingPyq?.id === pyqId) setViewingPyq(null);
             alert("PYQ deleted successfully!");
         } else {
             alert(data.error || data.detail || "Delete failed");
@@ -414,7 +426,24 @@ const API_BASE = "https://bodhsetu-backend.onrender.com";
         }
     };
 
-    const handleDownloadPyq = async (pyq: PyqItem) => {
+    const recordPyqActivity = (pyq: PyqItem) => {
+        if (!userEmail) return;
+        const fileTitle = pyq.title.endsWith(".pdf") ? pyq.title : `${pyq.title}.pdf`;
+        fetch(`${API_BASE}/api/user/record-download/`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({
+            email: userEmail,
+            title: fileTitle,
+            size: pyq.file_size || "PYQ PDF",
+            type: "Free PYQ",
+            url: pyq.file_path,
+        }),
+        }).catch(() => {});
+    };
+
+    // Open button: Full-screen in-app PDF viewer with Back button
+    const handleOpenPyq = async (pyq: PyqItem) => {
         if (!pyq.file_path) {
         alert("PDF link available nahi hai.");
         return;
@@ -427,33 +456,58 @@ const API_BASE = "https://bodhsetu-backend.onrender.com";
             return;
         }
         } catch {
-        // Allow direct open if HEAD check is skipped
+        // Proceed to open if HEAD check is skipped
         }
 
-        if (userEmail) {
-        const fileTitle = pyq.title.endsWith(".pdf") ? pyq.title : `${pyq.title}.pdf`;
-        fetch(`${API_BASE}/api/user/record-download/`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json", Accept: "application/json" },
-            body: JSON.stringify({
-            email: userEmail,
-            title: fileTitle,
-            size: pyq.file_size || "PYQ PDF",
-            type: "Free PYQ",
-            url: pyq.file_path,
-            }),
-        }).catch(() => {});
+        recordPyqActivity(pyq);
+        setViewingPyq(pyq);
+    };
+
+    // Download button: Direct PDF file download to device
+    const handleDownloadPyq = async (pyq: PyqItem) => {
+        if (!pyq.file_path) {
+        alert("PDF link available nahi hai.");
+        return;
         }
 
+        setDownloadingId(pyq.id);
+        try {
+        const response = await fetch(pyq.file_path);
+        if (response.status === 404) {
+            alert("⚠️ Admin ne ye PYQ PDF update ya remove kar diya hai. Kripya thodi der baad check karein.");
+            return;
+        }
+        if (!response.ok) {
+            throw new Error("Download failed");
+        }
+
+        const blob = await response.blob();
+        const blobUrl = window.URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        const safeName = (pyq.title || "pyq").replace(/[^a-zA-Z0-9_\- ]+/g, "").trim() || "pyq";
+        link.href = blobUrl;
+        link.download = safeName.toLowerCase().endsWith(".pdf") ? safeName : `${safeName}.pdf`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        window.URL.revokeObjectURL(blobUrl);
+
+        recordPyqActivity(pyq);
+        } catch {
+        // Fallback if direct blob download is blocked by browser
+        recordPyqActivity(pyq);
         window.open(pyq.file_path, "_blank", "noopener,noreferrer");
+        } finally {
+        setDownloadingId(null);
+        }
     };
 
     return (
-        <div className="min-h-screen bg-[#F4F7FE] p-4 md:p-8 font-sans text-gray-900">
+        <div className="min-h-screen w-full overflow-x-hidden bg-[#F4F7FE] p-3 sm:p-4 md:p-8 font-sans text-gray-900">
         <div className="max-w-6xl mx-auto">
             {/* Top Header */}
-            <div className="flex items-center justify-between bg-white p-4 md:p-5 rounded-2xl shadow-sm border border-gray-100 mb-6 gap-3">
-            <div className="flex items-center gap-3">
+            <div className="flex items-center justify-between bg-white p-3.5 md:p-5 rounded-2xl shadow-sm border border-gray-100 mb-3.5 md:mb-6 gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
                 <button
                 onClick={() => {
                     if (selectedCollege) {
@@ -464,56 +518,56 @@ const API_BASE = "https://bodhsetu-backend.onrender.com";
                     router.push("/");
                     }
                 }}
-                className="w-9 h-9 bg-gray-100 rounded-full flex items-center justify-center font-bold text-gray-700 hover:bg-purple-100 hover:text-purple-700 transition cursor-pointer shrink-0"
+                className="w-8 h-8 md:w-9 md:h-9 bg-gray-100 rounded-full flex items-center justify-center font-bold text-gray-700 hover:bg-purple-100 hover:text-purple-700 transition cursor-pointer shrink-0"
                 >
                 ←
                 </button>
-                <div>
-                <div className="flex items-center gap-2 flex-wrap">
-                    <h1 className="text-xl md:text-2xl font-extrabold text-gray-900 leading-none">
+                <div className="min-w-0">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                    <h1 className="text-lg md:text-2xl font-extrabold text-gray-900 leading-none">
                     📝 PYQ Papers
                     </h1>
-                    <span className="text-[10px] bg-green-100 text-green-700 font-extrabold px-2.5 py-0.5 rounded-full">
-                    100% Free
+                    <span className="text-[10px] bg-green-100 text-green-700 font-extrabold px-2 py-0.5 rounded-full">
+                    Free
                     </span>
-                    <span className="text-[10px] bg-purple-100 text-purple-700 font-extrabold px-2.5 py-0.5 rounded-full">
+                    <span className="hidden sm:inline-block text-[10px] bg-purple-100 text-purple-700 font-extrabold px-2.5 py-0.5 rounded-full">
                     Madhya Pradesh Focus
                     </span>
                 </div>
-                <p className="text-xs text-gray-500 mt-1">
-                    Apna State aur College/University chunein — Previous Year Question Papers (Free)
+                <p className="text-[11px] md:text-xs text-gray-500 mt-1 truncate">
+                    State aur College chunein — Previous Year Question Papers
                 </p>
                 </div>
             </div>
 
             <button
                 onClick={() => router.push("/")}
-                className="hidden sm:inline-flex items-center gap-1.5 text-xs font-bold text-gray-600 hover:text-purple-700 bg-gray-50 hover:bg-purple-50 px-3.5 py-2 rounded-xl border border-gray-200 transition cursor-pointer"
+                className="inline-flex items-center gap-1 text-[11px] md:text-xs font-bold text-gray-600 hover:text-purple-700 bg-gray-50 hover:bg-purple-50 px-2.5 py-1.5 md:px-3.5 md:py-2 rounded-xl border border-gray-200 transition cursor-pointer shrink-0"
             >
-                🏠 Dashboard
+                🏠 <span className="hidden sm:inline">Dashboard</span>
             </button>
             </div>
 
-            {/* Step Indicator */}
-            <div className="flex items-center gap-2 text-xs font-bold mb-6 flex-wrap">
+            {/* Compact Single-Line Step Indicator */}
+            <div className="flex items-center gap-1.5 text-[11px] md:text-xs font-bold mb-3.5 md:mb-5 overflow-x-auto pb-1">
             <button
                 onClick={() => {
                 setSelectedStateCode("");
                 setSelectedCollege(null);
                 }}
-                className={`px-3 py-1.5 rounded-full transition cursor-pointer ${
+                className={`px-2.5 py-1 rounded-full transition cursor-pointer shrink-0 whitespace-nowrap ${
                 !selectedState
                     ? "bg-purple-700 text-white shadow-sm"
                     : "bg-white text-purple-700 border border-purple-200"
                 }`}
             >
-                1. State {selectedState ? `(${selectedState.name})` : ""}
+                1. State {selectedState ? `(${selectedState.code})` : ""}
             </button>
-            <span className="text-gray-400">→</span>
+            <span className="text-gray-400 shrink-0">→</span>
             <button
                 disabled={!selectedState}
                 onClick={() => setSelectedCollege(null)}
-                className={`px-3 py-1.5 rounded-full transition ${
+                className={`px-2.5 py-1 rounded-full transition shrink-0 whitespace-nowrap ${
                 selectedState && !selectedCollege
                     ? "bg-purple-700 text-white shadow-sm cursor-pointer"
                     : selectedCollege
@@ -521,26 +575,26 @@ const API_BASE = "https://bodhsetu-backend.onrender.com";
                     : "bg-gray-200/70 text-gray-400 cursor-not-allowed"
                 }`}
             >
-                2. College {selectedCollege ? `(${selectedCollege.shortName})` : ""}
+                2. {selectedCollege ? selectedCollege.shortName : "College"}
             </button>
-            <span className="text-gray-400">→</span>
+            <span className="text-gray-400 shrink-0">→</span>
             <span
-                className={`px-3 py-1.5 rounded-full ${
+                className={`px-2.5 py-1 rounded-full shrink-0 whitespace-nowrap ${
                 selectedCollege
                     ? "bg-purple-700 text-white shadow-sm"
                     : "bg-gray-200/70 text-gray-400"
                 }`}
             >
-                3. Question Papers
+                3. Papers
             </span>
             </div>
 
             {/* STEP 1: STATE SELECTION */}
             {!selectedState && (
-            <div className="bg-white rounded-3xl p-5 md:p-6 border border-gray-100 shadow-sm">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
+            <div className="bg-white rounded-2xl md:rounded-3xl p-4 md:p-6 border border-gray-100 shadow-sm">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
                 <div>
-                    <h2 className="text-lg font-extrabold text-gray-900">Step 1: Apna State Chunein</h2>
+                    <h2 className="text-base md:text-lg font-extrabold text-gray-900">Step 1: Apna State Chunein</h2>
                     <p className="text-xs text-gray-500 mt-0.5">
                     Filhaal Madhya Pradesh (MP) colleges live hain; baaki states jald add honge.
                     </p>
@@ -560,13 +614,13 @@ const API_BASE = "https://bodhsetu-backend.onrender.com";
                 </select>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5">
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
                 {STATES_DATA.map((st) => (
                     <button
                     key={st.code}
                     type="button"
                     onClick={() => handleStateSelect(st.code)}
-                    className={`p-4 rounded-2xl text-left border transition-all cursor-pointer flex flex-col justify-between min-h-[96px] ${
+                    className={`p-3.5 md:p-4 rounded-2xl text-left border transition-all cursor-pointer flex flex-col justify-between min-h-[88px] ${
                         st.active
                         ? "bg-gradient-to-br from-purple-600 to-indigo-700 text-white border-purple-600 shadow-md hover:shadow-lg hover:-translate-y-0.5"
                         : "bg-white text-gray-800 border-gray-200 hover:border-purple-300 hover:bg-purple-50/40"
@@ -598,12 +652,12 @@ const API_BASE = "https://bodhsetu-backend.onrender.com";
 
             {/* STEP 2: COLLEGE SELECTION */}
             {selectedState && !selectedCollege && (
-            <div className="bg-white rounded-3xl p-5 md:p-6 border border-gray-100 shadow-sm">
+            <div className="bg-white rounded-2xl md:rounded-3xl p-4 md:p-6 border border-gray-100 shadow-sm">
                 {selectedState.active ? (
                 <>
-                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-4">
+                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-4">
                     <div>
-                        <h2 className="text-lg font-extrabold text-gray-900">
+                        <h2 className="text-base md:text-lg font-extrabold text-gray-900">
                         Step 2: {selectedState.name} College / University Chunein
                         </h2>
                         <p className="text-xs text-gray-500 mt-0.5">
@@ -618,13 +672,13 @@ const API_BASE = "https://bodhsetu-backend.onrender.com";
                         value={collegeSearch}
                         onChange={(e) => setCollegeSearch(e.target.value)}
                         placeholder="Search college, city, RGPV, SOIT..."
-                        className="w-full bg-gray-50 border border-gray-200 rounded-xl pl-9 pr-3 py-2.5 text-xs font-semibold outline-none focus:border-purple-500 focus:bg-white"
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl pl-9 pr-3 py-2 text-xs font-semibold outline-none focus:border-purple-500 focus:bg-white"
                         />
                     </div>
                     </div>
 
                     {/* City Filter Pills */}
-                    <div className="flex gap-2 overflow-x-auto pb-3 mb-4">
+                    <div className="flex gap-2 overflow-x-auto pb-2.5 mb-3">
                     {cities.map((city) => (
                         <button
                         key={city}
@@ -642,7 +696,7 @@ const API_BASE = "https://bodhsetu-backend.onrender.com";
                     </div>
 
                     {filteredColleges.length > 0 ? (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
                         {filteredColleges.map((college) => (
                         <button
                             key={college.id}
@@ -651,7 +705,7 @@ const API_BASE = "https://bodhsetu-backend.onrender.com";
                             className="p-4 rounded-2xl border border-gray-200 hover:border-purple-400 hover:shadow-md bg-white text-left transition-all cursor-pointer group flex flex-col justify-between"
                         >
                             <div>
-                            <div className="flex items-center justify-between gap-2 mb-2">
+                            <div className="flex items-center justify-between gap-2 mb-1.5">
                                 <span className="text-[10px] font-extrabold bg-purple-50 text-purple-700 px-2.5 py-0.5 rounded-full">
                                 {college.city}
                                 </span>
@@ -666,7 +720,7 @@ const API_BASE = "https://bodhsetu-backend.onrender.com";
                                 {college.name}
                             </p>
                             </div>
-                            <div className="mt-3 pt-2.5 border-t border-gray-100 flex items-center justify-between text-[11px] font-bold text-indigo-600">
+                            <div className="mt-3 pt-2 border-t border-gray-100 flex items-center justify-between text-[11px] font-bold text-indigo-600">
                             <span className="truncate pr-2">{college.university}</span>
                             <span className="shrink-0">Open PYQs →</span>
                             </div>
@@ -710,23 +764,24 @@ const API_BASE = "https://bodhsetu-backend.onrender.com";
             </div>
             )}
 
-            {/* STEP 3: SELECTED COLLEGE PYQ VIEW (100% FREE + SECURED ADMIN CONTROLS) */}
+            {/* STEP 3: SELECTED COLLEGE PYQ VIEW (COMPACT MOBILE + OPEN/DOWNLOAD SEPARATE) */}
             {selectedState && selectedCollege && (
-            <div className="bg-white rounded-3xl p-5 md:p-6 border border-gray-100 shadow-sm">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-gray-100 mb-5">
-                <div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-[10px] font-extrabold bg-green-100 text-green-700 px-2.5 py-0.5 rounded-full">
-                        {selectedState.name} • {selectedCollege.city}
+            <div className="bg-white rounded-2xl md:rounded-3xl p-3.5 sm:p-5 md:p-6 border border-gray-100 shadow-sm">
+                {/* College Title & Action Bar */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-3.5 border-b border-gray-100 mb-3.5">
+                <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-[10px] font-extrabold bg-green-100 text-green-700 px-2 py-0.5 rounded-full">
+                        {selectedState.code} • {selectedCollege.city}
                     </span>
-                    <span className="text-[10px] font-extrabold bg-blue-50 text-blue-700 px-2.5 py-0.5 rounded-full">
+                    <span className="text-[10px] font-extrabold bg-blue-50 text-blue-700 px-2 py-0.5 rounded-full">
                         FREE PYQs
                     </span>
                     </div>
-                    <h2 className="text-lg md:text-xl font-extrabold text-gray-900 mt-1.5">
+                    <h2 className="text-base md:text-xl font-extrabold text-gray-900 mt-1 leading-snug">
                     {selectedCollege.name}
                     </h2>
-                    <p className="text-xs text-gray-500">{selectedCollege.university}</p>
+                    <p className="text-[11px] md:text-xs text-gray-500">{selectedCollege.university}</p>
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
@@ -734,31 +789,31 @@ const API_BASE = "https://bodhsetu-backend.onrender.com";
                     <button
                         type="button"
                         onClick={openUploadModal}
-                        className="bg-purple-600 text-white text-xs font-bold px-4 py-2.5 rounded-xl hover:bg-purple-700 transition shadow-sm flex items-center gap-1.5 cursor-pointer"
+                        className="bg-purple-600 text-white text-xs font-bold px-3.5 py-2 rounded-xl hover:bg-purple-700 transition shadow-sm flex items-center gap-1 cursor-pointer"
                     >
-                        <span className="text-base leading-none">+</span> Upload PYQ
+                        <span className="text-sm leading-none">+</span> Upload PYQ
                     </button>
                     )}
                     <button
                     type="button"
                     onClick={() => setSelectedCollege(null)}
-                    className="text-xs font-bold text-purple-700 bg-purple-50 hover:bg-purple-100 px-3.5 py-2.5 rounded-xl transition cursor-pointer"
+                    className="text-xs font-bold text-purple-700 bg-purple-50 hover:bg-purple-100 px-3 py-2 rounded-xl transition cursor-pointer"
                     >
                     Change College
                     </button>
                 </div>
                 </div>
 
-                {/* Branch Filter */}
-                <div className="mb-4">
-                <p className="text-xs font-extrabold text-gray-700 mb-2">Branch Chunein:</p>
-                <div className="flex flex-wrap gap-2">
+                {/* Branch Filter (1 clean scrollable row on mobile, wraps on desktop) */}
+                <div className="mb-3">
+                <p className="text-[11px] font-extrabold text-gray-600 mb-1.5">Branch:</p>
+                <div className="flex flex-nowrap md:flex-wrap gap-1.5 overflow-x-auto pb-1">
                     {BRANCHES.map((br) => (
                     <button
                         key={br}
                         type="button"
                         onClick={() => setSelectedBranch(br)}
-                        className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer shrink-0 ${
                         selectedBranch === br
                             ? "bg-purple-700 text-white shadow-sm"
                             : "bg-gray-100 text-gray-700 hover:bg-purple-50"
@@ -770,16 +825,16 @@ const API_BASE = "https://bodhsetu-backend.onrender.com";
                 </div>
                 </div>
 
-                {/* Semester Filter */}
-                <div className="mb-6">
-                <p className="text-xs font-extrabold text-gray-700 mb-2">Semester:</p>
-                <div className="flex flex-wrap gap-2">
+                {/* Semester Filter (1 clean scrollable row on mobile, wraps on desktop) */}
+                <div className="mb-4">
+                <p className="text-[11px] font-extrabold text-gray-600 mb-1.5">Semester:</p>
+                <div className="flex flex-nowrap md:flex-wrap gap-1.5 overflow-x-auto pb-1">
                     {SEMESTERS.map((sem) => (
                     <button
                         key={sem}
                         type="button"
                         onClick={() => setSelectedSem(sem)}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer shrink-0 ${
                         selectedSem === sem
                             ? "bg-indigo-600 text-white shadow-sm"
                             : "bg-gray-50 text-gray-600 border border-gray-200 hover:bg-indigo-50"
@@ -793,18 +848,18 @@ const API_BASE = "https://bodhsetu-backend.onrender.com";
 
                 {/* PYQ Papers List Area */}
                 {isLoadingPyqs ? (
-                <div className="flex justify-center items-center py-12">
-                    <div className="animate-spin rounded-full h-9 w-9 border-b-2 border-purple-700"></div>
+                <div className="flex justify-center items-center py-10">
+                    <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-purple-700"></div>
                 </div>
                 ) : pyqs.length > 0 ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
                     {pyqs.map((pyq) => (
                     <div
                         key={pyq.id}
-                        className="bg-[#F9FAFF] rounded-2xl p-4 border border-gray-200 hover:border-purple-300 hover:shadow-md transition flex flex-col justify-between relative"
+                        className="bg-[#F9FAFF] rounded-2xl p-3.5 sm:p-4 border border-gray-200 hover:border-purple-300 hover:shadow-md transition flex flex-col justify-between"
                     >
                         <div>
-                        <div className="flex items-center justify-between gap-2 mb-2.5">
+                        <div className="flex items-center justify-between gap-2 mb-2">
                             <div className="flex items-center gap-1.5 flex-wrap">
                             <span className="text-[10px] font-extrabold bg-green-100 text-green-700 px-2 py-0.5 rounded-full">
                                 FREE
@@ -818,7 +873,7 @@ const API_BASE = "https://bodhsetu-backend.onrender.com";
                                 </span>
                             )}
                             </div>
-                            <span className="text-[10px] font-extrabold bg-red-500 text-white px-2 py-0.5 rounded">
+                            <span className="text-[10px] font-extrabold bg-red-500 text-white px-2 py-0.5 rounded shrink-0">
                             PDF
                             </span>
                         </div>
@@ -827,34 +882,45 @@ const API_BASE = "https://bodhsetu-backend.onrender.com";
                             {pyq.title}
                         </h3>
 
-                        <p className="text-[11px] font-semibold text-gray-500 mt-1.5">
+                        <p className="text-[11px] font-semibold text-gray-500 mt-1">
                             {pyq.subject_code ? `${pyq.subject_code} • ` : ""}
                             {pyq.branch} • {pyq.file_size || "PDF"}
                         </p>
                         </div>
 
-                        <div className="mt-4 space-y-2">
-                        <button
+                        <div className="mt-3.5 space-y-2">
+                        {/* Separate Open & Download Buttons */}
+                        <div className="grid grid-cols-2 gap-2">
+                            <button
                             type="button"
+                            onClick={() => handleOpenPyq(pyq)}
+                            className="w-full bg-purple-600 text-white py-2 px-2 rounded-xl text-xs font-extrabold hover:bg-purple-700 transition shadow-sm cursor-pointer flex items-center justify-center gap-1.5"
+                            >
+                            <span>👁️</span> Open
+                            </button>
+                            <button
+                            type="button"
+                            disabled={downloadingId === pyq.id}
                             onClick={() => handleDownloadPyq(pyq)}
-                            className="w-full bg-blue-600 text-white py-2.5 rounded-xl text-xs font-extrabold hover:bg-blue-700 transition shadow-sm cursor-pointer"
-                        >
-                            ⬇️ Open / Download PYQ (Free)
-                        </button>
+                            className="w-full bg-blue-600 text-white py-2 px-2 rounded-xl text-xs font-extrabold hover:bg-blue-700 disabled:opacity-60 transition shadow-sm cursor-pointer flex items-center justify-center gap-1.5"
+                            >
+                            <span>⬇️</span> {downloadingId === pyq.id ? "Saving..." : "Download"}
+                            </button>
+                        </div>
 
                         {isAdmin && (
-                            <div className="flex gap-1.5">
+                            <div className="grid grid-cols-2 gap-2">
                             <button
                                 type="button"
                                 onClick={() => openEditModal(pyq)}
-                                className="flex-1 text-purple-600 hover:text-white hover:bg-purple-600 text-[10px] font-bold py-2 border border-purple-200 rounded-lg transition cursor-pointer flex items-center justify-center gap-1"
+                                className="w-full text-purple-600 hover:text-white hover:bg-purple-600 text-[10px] font-bold py-1.5 border border-purple-200 rounded-lg transition cursor-pointer flex items-center justify-center gap-1"
                             >
                                 ✏️ Edit
                             </button>
                             <button
                                 type="button"
                                 onClick={() => handleAdminDeletePyq(pyq.id)}
-                                className="flex-1 text-red-500 hover:text-white hover:bg-red-500 text-[10px] font-bold py-2 border border-red-100 rounded-lg transition cursor-pointer flex items-center justify-center gap-1"
+                                className="w-full text-red-500 hover:text-white hover:bg-red-500 text-[10px] font-bold py-1.5 border border-red-100 rounded-lg transition cursor-pointer flex items-center justify-center gap-1"
                             >
                                 🗑️ Delete
                             </button>
@@ -865,16 +931,90 @@ const API_BASE = "https://bodhsetu-backend.onrender.com";
                     ))}
                 </div>
                 ) : (
-                <div className="text-center py-12 bg-[#F4F7FE] rounded-2xl border border-dashed border-purple-200">
-                    <span className="text-4xl block mb-2">📄</span>
+                <div className="text-center py-10 bg-[#F4F7FE] rounded-2xl border border-dashed border-purple-200">
+                    <span className="text-3xl block mb-2">📄</span>
                     <h3 className="text-sm md:text-base font-extrabold text-gray-800">
                     {selectedCollege.shortName} — {selectedBranch} ({selectedSem}) PYQs
                     </h3>
-                    <p className="text-xs text-gray-500 mt-1 max-w-md mx-auto">
+                    <p className="text-xs text-gray-500 mt-1 max-w-md mx-auto px-3">
                     {isAdmin
                         ? "Upar + Upload PYQ button dabakar is selection ke free question papers upload karein."
                         : "Is selection ke Previous Year Question Papers jald hi Admin dwara upload kiye jayenge."}
                     </p>
+                </div>
+                )}
+            </div>
+            )}
+
+            {/* ======= FULL-SCREEN IN-APP PDF VIEWER MODAL (WITH BACK BUTTON) ======= */}
+            {viewingPyq && (
+            <div className="fixed inset-0 z-50 bg-gray-950/95 flex flex-col">
+                {/* Top Viewer Bar */}
+                <div className="bg-white border-b border-gray-200 px-3 sm:px-5 py-3 flex items-center justify-between gap-2 shrink-0 shadow-sm">
+                <div className="flex items-center gap-2.5 min-w-0">
+                    <button
+                    type="button"
+                    onClick={() => setViewingPyq(null)}
+                    className="bg-gray-100 hover:bg-purple-100 text-gray-800 hover:text-purple-700 font-extrabold text-xs px-3 py-2 rounded-xl transition cursor-pointer shrink-0 flex items-center gap-1"
+                    >
+                    ← Back
+                    </button>
+                    <div className="min-w-0">
+                    <h3 className="text-xs sm:text-sm font-extrabold text-gray-900 truncate">
+                        {viewingPyq.title}
+                    </h3>
+                    <p className="text-[10px] text-gray-500 truncate">
+                        {viewingPyq.branch} • {viewingPyq.semester}
+                        {viewingPyq.exam_year ? ` • ${viewingPyq.exam_year}` : ""}
+                    </p>
+                    </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                    <a
+                    href={viewingPyq.file_path}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="hidden sm:inline-flex items-center gap-1 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold px-3 py-2 rounded-xl transition"
+                    >
+                    ↗ New Tab
+                    </a>
+                    <button
+                    type="button"
+                    disabled={downloadingId === viewingPyq.id}
+                    onClick={() => handleDownloadPyq(viewingPyq)}
+                    className="bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold px-3 py-2 rounded-xl transition cursor-pointer flex items-center gap-1 shadow-sm"
+                    >
+                    ⬇️ {downloadingId === viewingPyq.id ? "Saving..." : "Download"}
+                    </button>
+                </div>
+                </div>
+
+                {/* PDF Content Frame */}
+                <div className="flex-1 w-full bg-gray-900 relative overflow-hidden">
+                <iframe
+                    src={
+                    isMobileView
+                        ? `https://docs.google.com/gview?embedded=true&url=${encodeURIComponent(viewingPyq.file_path)}`
+                        : `${viewingPyq.file_path}#view=FitH`
+                    }
+                    title={viewingPyq.title}
+                    className="w-full h-full border-0 bg-white"
+                />
+                </div>
+
+                {/* Mobile Helper Bar */}
+                {isMobileView && (
+                <div className="bg-gray-900 text-gray-300 px-3 py-2 text-[11px] flex items-center justify-between border-t border-gray-800 shrink-0">
+                    <span>Preview load na ho toh direct open karein:</span>
+                    <a
+                    href={viewingPyq.file_path}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-purple-300 font-bold underline ml-2 shrink-0"
+                    >
+                    Open PDF ↗
+                    </a>
                 </div>
                 )}
             </div>
@@ -887,7 +1027,7 @@ const API_BASE = "https://bodhsetu-backend.onrender.com";
                 onClick={() => setShowUploadModal(false)}
             >
                 <div
-                className="bg-white p-6 rounded-3xl shadow-2xl max-w-md w-full relative"
+                className="bg-white p-6 rounded-3xl shadow-2xl max-w-md w-full relative max-h-[90vh] overflow-y-auto"
                 onClick={(e) => e.stopPropagation()}
                 >
                 <button
@@ -1008,7 +1148,7 @@ const API_BASE = "https://bodhsetu-backend.onrender.com";
                 onClick={() => setEditingPyq(null)}
             >
                 <div
-                className="bg-white p-6 rounded-3xl shadow-2xl max-w-md w-full relative"
+                className="bg-white p-6 rounded-3xl shadow-2xl max-w-md w-full relative max-h-[90vh] overflow-y-auto"
                 onClick={(e) => e.stopPropagation()}
                 >
                 <button
@@ -1131,4 +1271,4 @@ const API_BASE = "https://bodhsetu-backend.onrender.com";
         </div>
         </div>
     );
-    }
+}
