@@ -4,6 +4,7 @@ import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { useRouter } from "next/navigation";
 
 const API_BASE = "https://bodhsetu-backend.onrender.com";
+const ADMIN_TOKEN_KEY = "bodhsetu_admin_token";
 
 const BRANCHES = [
     { slug: "cse", label: "CSE" },
@@ -16,7 +17,7 @@ const BRANCHES = [
     { slug: "ee", label: "EE" },
 ];
 
-    const BOOK_CATEGORIES = [
+const BOOK_CATEGORIES = [
     "Psychology",
     "Self Growth",
     "Finance",
@@ -24,7 +25,7 @@ const BRANCHES = [
     "Life Philosophy",
 ];
 
-    const MP_COLLEGES = [
+const MP_COLLEGES = [
     { id: "rgpv-bhopal", name: "RGPV Bhopal (All Affiliated)" },
     { id: "uit-rgpv", name: "UIT RGPV, Bhopal" },
     { id: "soit-rgpv", name: "SOIT RGPV, Bhopal" },
@@ -39,51 +40,58 @@ const BRANCHES = [
     { id: "davv-indore", name: "DAVV Indore" },
 ];
 
-    const SEMESTERS = ["Sem 1", "Sem 2", "Sem 3", "Sem 4", "Sem 5", "Sem 6", "Sem 7", "Sem 8"];
+const SEMESTERS = ["Sem 1", "Sem 2", "Sem 3", "Sem 4", "Sem 5", "Sem 6", "Sem 7", "Sem 8"];
 
-    type AdminTab = "overview" | "books" | "notes" | "pyqs" | "users";
+type AdminTab = "overview" | "books" | "notes" | "pyqs" | "users";
 
-    export default function AdminDashboardPage() {
-    const router = useRouter();
+export default function AdminDashboardPage() {
+  const router = useRouter();
 
-    // Security & Auth Guard
-    const [authChecking, setAuthChecking] = useState(true);
-    const [authToken, setAuthToken] = useState<string | null>(null);
-    const [adminEmail, setAdminEmail] = useState<string>("");
+  // Dedicated Admin Auth State (completely separate from student login)
+const [authChecking, setAuthChecking] = useState(true);
+const [adminToken, setAdminToken] = useState<string | null>(null);
+const [adminEmail, setAdminEmail] = useState<string>("");
 
-    // Navigation & Global Data
-    const [activeTab, setActiveTab] = useState<AdminTab>("overview");
-    const [overview, setOverview] = useState({
-        total_users: 0,
-        premium_users: 0,
-        total_downloads: 0,
-        single_note_unlocks: 0,
-        total_books: 0,
-        total_notes: 0,
-        free_notes: 0,
-        premium_notes: 0,
-        total_pyqs: 0,
-    });
-    const [books, setBooks] = useState<any[]>([]);
-    const [notes, setNotes] = useState<any[]>([]);
-    const [pyqs, setPyqs] = useState<any[]>([]);
-    const [users, setUsers] = useState<any[]>([]);
-    const [isLoadingData, setIsLoadingData] = useState(false);
+  // Admin Login Form State
+const [loginEmail, setLoginEmail] = useState("");
+const [loginPassword, setLoginPassword] = useState("");
+const [showPassword, setShowPassword] = useState(false);
+const [loginError, setLoginError] = useState("");
+const [isLoggingIn, setIsLoggingIn] = useState(false);
 
-    // Filters
-    const [bookSearch, setBookSearch] = useState("");
-    const [noteBranchFilter, setNoteBranchFilter] = useState("all");
-    const [noteTypeFilter, setNoteTypeFilter] = useState("all");
-    const [noteSearch, setNoteSearch] = useState("");
-    const [pyqCollegeFilter, setPyqCollegeFilter] = useState("all");
-    const [pyqBranchFilter, setPyqBranchFilter] = useState("all");
-    const [pyqSearch, setPyqSearch] = useState("");
-    const [userSearch, setUserSearch] = useState("");
-    const [togglingEmail, setTogglingEmail] = useState<string | null>(null);
+  // Navigation & Global Data
+const [activeTab, setActiveTab] = useState<AdminTab>("overview");
+const [overview, setOverview] = useState({
+    total_users: 0,
+    premium_users: 0,
+    total_downloads: 0,
+    single_note_unlocks: 0,
+    total_books: 0,
+    total_notes: 0,
+    free_notes: 0,
+    premium_notes: 0,
+    total_pyqs: 0,
+  });
+  const [books, setBooks] = useState<any[]>([]);
+  const [notes, setNotes] = useState<any[]>([]);
+  const [pyqs, setPyqs] = useState<any[]>([]);
+  const [users, setUsers] = useState<any[]>([]);
+  const [isLoadingData, setIsLoadingData] = useState(false);
 
-    // Book Upload / Edit Modal States
-    const [showBookModal, setShowBookModal] = useState(false);
-    const [editingBook, setEditingBook] = useState<any | null>(null);
+  // Filters
+  const [bookSearch, setBookSearch] = useState("");
+  const [noteBranchFilter, setNoteBranchFilter] = useState("all");
+  const [noteTypeFilter, setNoteTypeFilter] = useState("all");
+  const [noteSearch, setNoteSearch] = useState("");
+  const [pyqCollegeFilter, setPyqCollegeFilter] = useState("all");
+  const [pyqBranchFilter, setPyqBranchFilter] = useState("all");
+  const [pyqSearch, setPyqSearch] = useState("");
+  const [userSearch, setUserSearch] = useState("");
+  const [togglingEmail, setTogglingEmail] = useState<string | null>(null);
+
+  // Book Upload / Edit Modal States
+  const [showBookModal, setShowBookModal] = useState(false);
+  const [editingBook, setEditingBook] = useState<any | null>(null);
     const [bookTitle, setBookTitle] = useState("");
     const [bookCategory, setBookCategory] = useState(BOOK_CATEGORIES[0]);
     const [bookThumbUrl, setBookThumbUrl] = useState("");
@@ -116,29 +124,69 @@ const BRANCHES = [
     const [pyqPdfFile, setPyqPdfFile] = useState<File | null>(null);
     const [savingPyq, setSavingPyq] = useState(false);
 
-    // 1. Strict Backend Admin Verification
+    // 1. Verify Dedicated Admin Session Token on Load
     useEffect(() => {
-        const token = localStorage.getItem("bodhsetu_auth_token");
-        if (!token) {
-        router.replace("/");
+        const savedAdminToken = localStorage.getItem(ADMIN_TOKEN_KEY);
+        if (!savedAdminToken) {
+        setAuthChecking(false);
         return;
         }
 
-        fetch(`${API_BASE}/api/auth/me`, {
-        headers: { Authorization: `Bearer ${token}` },
+        fetch(`${API_BASE}/api/admin/me`, {
+        headers: { Authorization: `Bearer ${savedAdminToken}` },
         })
         .then((res) => res.json())
         .then((data) => {
-            if (data?.authenticated && data?.is_admin) {
-            setAuthToken(token);
-            setAdminEmail(data.email || "");
-            setAuthChecking(false);
+            if (data?.authenticated && data?.email) {
+            setAdminToken(savedAdminToken);
+            setAdminEmail(data.email);
             } else {
-            router.replace("/");
+            localStorage.removeItem(ADMIN_TOKEN_KEY);
             }
         })
-        .catch(() => router.replace("/"));
-    }, [router]);
+        .catch(() => {
+            localStorage.removeItem(ADMIN_TOKEN_KEY);
+        })
+        .finally(() => setAuthChecking(false));
+    }, []);
+
+    // Dedicated Admin Login Handler
+    const handleAdminLogin = async (e: React.FormEvent) => {
+        e.preventDefault();
+        setLoginError("");
+        setIsLoggingIn(true);
+        try {
+        const res = await fetch(`${API_BASE}/api/admin/login`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+            email: loginEmail.trim(),
+            password: loginPassword,
+            }),
+        });
+        const data = await res.json();
+        if (res.ok && data?.authenticated && data?.token) {
+            localStorage.setItem(ADMIN_TOKEN_KEY, data.token);
+            setAdminToken(data.token);
+            setAdminEmail(data.email || loginEmail.trim());
+            setLoginPassword("");
+        } else {
+            setLoginError(data?.detail || data?.error || "Galat Admin Email ya Password!");
+        }
+        } catch {
+        setLoginError("Server se connect nahi ho paya. Render backend wake-up ho raha hoga, 10 sec baad try karein.");
+        } finally {
+        setIsLoggingIn(false);
+        }
+    };
+
+    const handleAdminLogout = () => {
+        localStorage.removeItem(ADMIN_TOKEN_KEY);
+        setAdminToken(null);
+        setAdminEmail("");
+        setLoginPassword("");
+        setLoginError("");
+    };
 
     // 2. Fetch All Admin Data
     const loadAllAdminData = useCallback(async (token: string) => {
@@ -152,6 +200,12 @@ const BRANCHES = [
             fetch(`${API_BASE}/api/pyqs/`),
             fetch(`${API_BASE}/api/admin/users`, { headers }),
         ]);
+
+        if (ovRes.status === 401 || ovRes.status === 403) {
+            localStorage.removeItem(ADMIN_TOKEN_KEY);
+            setAdminToken(null);
+            return;
+        }
 
         const [ovData, booksData, notesData, pyqsData, usersData] = await Promise.all([
             ovRes.json().catch(() => ({})),
@@ -174,10 +228,10 @@ const BRANCHES = [
     }, []);
 
     useEffect(() => {
-        if (!authChecking && authToken) {
-        loadAllAdminData(authToken);
+        if (!authChecking && adminToken) {
+        loadAllAdminData(adminToken);
         }
-    }, [authChecking, authToken, loadAllAdminData]);
+    }, [authChecking, adminToken, loadAllAdminData]);
 
     // Filtered Lists
     const filteredBooks = useMemo(() => {
@@ -195,49 +249,49 @@ const BRANCHES = [
         return notes.filter((n) => {
         const branchOk = noteBranchFilter === "all" || String(n.branch || "").toLowerCase() === noteBranchFilter;
         const typeOk =
-            noteTypeFilter === "all" ||
-            (noteTypeFilter === "premium" ? Boolean(n.is_premium) : !Boolean(n.is_premium));
-        const textOk =
-            !q ||
-            String(n.title || "").toLowerCase().includes(q) ||
-            String(n.branch || "").toLowerCase().includes(q);
+        noteTypeFilter === "all" ||
+        (noteTypeFilter === "premium" ? Boolean(n.is_premium) : !Boolean(n.is_premium));
+      const textOk =
+        !q ||
+        String(n.title || "").toLowerCase().includes(q) ||
+        String(n.branch || "").toLowerCase().includes(q);
         return branchOk && typeOk && textOk;
-        });
-    }, [notes, noteBranchFilter, noteTypeFilter, noteSearch]);
+    });
+}, [notes, noteBranchFilter, noteTypeFilter, noteSearch]);
 
-    const filteredPyqs = useMemo(() => {
-        const q = pyqSearch.trim().toLowerCase();
-        return pyqs.filter((p) => {
-        const collegeOk = pyqCollegeFilter === "all" || p.college_id === pyqCollegeFilter;
-        const branchOk = pyqBranchFilter === "all" || String(p.branch || "").toUpperCase() === pyqBranchFilter;
-        const textOk =
-            !q ||
-            String(p.title || "").toLowerCase().includes(q) ||
-            String(p.subject_code || "").toLowerCase().includes(q) ||
-            String(p.exam_year || "").toLowerCase().includes(q);
+const filteredPyqs = useMemo(() => {
+    const q = pyqSearch.trim().toLowerCase();
+    return pyqs.filter((p) => {
+    const collegeOk = pyqCollegeFilter === "all" || p.college_id === pyqCollegeFilter;
+    const branchOk = pyqBranchFilter === "all" || String(p.branch || "").toUpperCase() === pyqBranchFilter;
+    const textOk =
+        !q ||
+        String(p.title || "").toLowerCase().includes(q) ||
+        String(p.subject_code || "").toLowerCase().includes(q) ||
+        String(p.exam_year || "").toLowerCase().includes(q);
         return collegeOk && branchOk && textOk;
-        });
-    }, [pyqs, pyqCollegeFilter, pyqBranchFilter, pyqSearch]);
+    });
+}, [pyqs, pyqCollegeFilter, pyqBranchFilter, pyqSearch]);
 
-    const filteredUsers = useMemo(() => {
-        const q = userSearch.trim().toLowerCase();
-        if (!q) return users;
-        return users.filter(
-        (u) =>
-            String(u.name || "").toLowerCase().includes(q) ||
-            String(u.email || "").toLowerCase().includes(q) ||
-            String(u.plan || "").toLowerCase().includes(q)
-        );
-    }, [users, userSearch]);
+const filteredUsers = useMemo(() => {
+    const q = userSearch.trim().toLowerCase();
+    if (!q) return users;
+    return users.filter(
+    (u) =>
+        String(u.name || "").toLowerCase().includes(q) ||
+        String(u.email || "").toLowerCase().includes(q) ||
+        String(u.plan || "").toLowerCase().includes(q)
+    );
+}, [users, userSearch]);
 
-    // ======= BOOK HANDLERS =======
-    const openCreateBook = () => {
-        setEditingBook(null);
-        setBookTitle("");
-        setBookCategory(BOOK_CATEGORIES[0]);
-        setBookThumbUrl("");
-        setBookThumbFile(null);
-        setBookPdfFile(null);
+  // ======= BOOK HANDLERS =======
+const openCreateBook = () => {
+    setEditingBook(null);
+    setBookTitle("");
+    setBookCategory(BOOK_CATEGORIES[0]);
+    setBookThumbUrl("");
+    setBookThumbFile(null);
+    setBookPdfFile(null);
         setShowBookModal(true);
     };
 
@@ -257,7 +311,7 @@ const BRANCHES = [
 
     const handleSaveBook = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!authToken) return;
+        if (!adminToken) return;
         if (!editingBook && !bookPdfFile) return alert("Please select a Book PDF.");
         if (!editingBook && !bookThumbFile && !bookThumbUrl.trim()) {
         return alert("Please select a Cover Photo or paste a Cover Image URL.");
@@ -283,13 +337,13 @@ const BRANCHES = [
             : `${API_BASE}/api/admin/upload-book/`;
         const res = await fetch(url, {
             method: editingBook ? "PUT" : "POST",
-            headers: { Authorization: `Bearer ${authToken}` },
+            headers: { Authorization: `Bearer ${adminToken}` },
             body: formData,
         });
         const data = await res.json();
         if (res.ok && data.book) {
             setShowBookModal(false);
-            await loadAllAdminData(authToken);
+            await loadAllAdminData(adminToken);
             alert(editingBook ? "Book updated! ✅" : "Book uploaded! ✅");
         } else {
             alert(data.error || data.detail || "Action failed");
@@ -302,13 +356,13 @@ const BRANCHES = [
     };
 
     const handleDeleteBook = async (id: number) => {
-        if (!authToken || !confirm("Delete this Book permanently?")) return;
+        if (!adminToken || !confirm("Delete this Book permanently?")) return;
         const res = await fetch(`${API_BASE}/api/admin/delete-book/${id}`, {
         method: "DELETE",
-        headers: { Authorization: `Bearer ${authToken}` },
+        headers: { Authorization: `Bearer ${adminToken}` },
         });
         if (res.ok) {
-        await loadAllAdminData(authToken);
+        await loadAllAdminData(adminToken);
         } else {
         alert("Delete failed");
         }
@@ -347,7 +401,7 @@ const BRANCHES = [
 
     const handleSaveNote = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!authToken) return;
+        if (!adminToken) return;
         if (!editingNote && !notePdfFile) return alert("Please select a PDF file.");
 
         setSavingNote(true);
@@ -372,17 +426,17 @@ const BRANCHES = [
 
         try {
         const url = editingNote
-            ? `${API_BASE}/api/branch-notes/${editingNote.id}`
-            : `${API_BASE}/api/branch-notes/upload/`;
+        ? `${API_BASE}/api/branch-notes/${editingNote.id}`
+        : `${API_BASE}/api/branch-notes/upload/`;
         const res = await fetch(url, {
             method: editingNote ? "PUT" : "POST",
-            headers: { Authorization: `Bearer ${authToken}` },
+            headers: { Authorization: `Bearer ${adminToken}` },
             body: formData,
         });
         const data = await res.json();
         if (res.ok && (data.note || data.id || data.title)) {
             setShowNoteModal(false);
-            await loadAllAdminData(authToken);
+            await loadAllAdminData(adminToken);
             alert(editingNote ? "Note updated! ✅" : "Note uploaded! ✅");
         } else {
             alert(data.error || data.detail || "Action failed");
@@ -395,13 +449,13 @@ const BRANCHES = [
     };
 
     const handleDeleteNote = async (id: number) => {
-        if (!authToken || !confirm("Delete this Note PDF permanently?")) return;
+        if (!adminToken || !confirm("Delete this Note PDF permanently?")) return;
         const res = await fetch(`${API_BASE}/api/branch-notes/${id}`, {
         method: "DELETE",
-        headers: { Authorization: `Bearer ${authToken}` },
+        headers: { Authorization: `Bearer ${adminToken}` },
         });
         if (res.ok) {
-        await loadAllAdminData(authToken);
+        await loadAllAdminData(adminToken);
         } else {
         alert("Delete failed");
         }
@@ -434,7 +488,7 @@ const BRANCHES = [
 
     const handleSavePyq = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!authToken) return;
+        if (!adminToken) return;
         if (!editingPyq && !pyqPdfFile) return alert("Please select a PYQ PDF file.");
 
         setSavingPyq(true);
@@ -457,13 +511,13 @@ const BRANCHES = [
             : `${API_BASE}/api/admin/pyqs/upload/`;
         const res = await fetch(url, {
             method: editingPyq ? "PUT" : "POST",
-            headers: { Authorization: `Bearer ${authToken}` },
+            headers: { Authorization: `Bearer ${adminToken}` },
             body: formData,
         });
         const data = await res.json();
         if (res.ok && data.pyq) {
             setShowPyqModal(false);
-            await loadAllAdminData(authToken);
+            await loadAllAdminData(adminToken);
             alert(editingPyq ? "PYQ updated! ✅" : "PYQ uploaded! ✅");
         } else {
             alert(data.error || data.detail || "Action failed");
@@ -476,13 +530,13 @@ const BRANCHES = [
     };
 
     const handleDeletePyq = async (id: number) => {
-        if (!authToken || !confirm("Delete this PYQ PDF permanently?")) return;
+        if (!adminToken || !confirm("Delete this PYQ PDF permanently?")) return;
         const res = await fetch(`${API_BASE}/api/admin/pyqs/${id}`, {
         method: "DELETE",
-        headers: { Authorization: `Bearer ${authToken}` },
+        headers: { Authorization: `Bearer ${adminToken}` },
         });
         if (res.ok) {
-        await loadAllAdminData(authToken);
+        await loadAllAdminData(adminToken);
         } else {
         alert("Delete failed");
         }
@@ -490,7 +544,7 @@ const BRANCHES = [
 
     // ======= USER PREMIUM TOGGLE =======
     const handleTogglePremium = async (email: string, currentlyPremium: boolean) => {
-        if (!authToken) return;
+        if (!adminToken) return;
         const actionLabel = currentlyPremium ? "REVOKE Yearly Premium from" : "ACTIVATE Yearly Premium (1 Year) for";
         if (!confirm(`Are you sure you want to ${actionLabel} ${email}?`)) return;
 
@@ -500,13 +554,13 @@ const BRANCHES = [
             method: "POST",
             headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${authToken}`,
+            Authorization: `Bearer ${adminToken}`,
             },
             body: JSON.stringify({ email, make_premium: !currentlyPremium }),
         });
         const data = await res.json();
         if (res.ok && !data.error) {
-            await loadAllAdminData(authToken);
+            await loadAllAdminData(adminToken);
             alert(data.message || "Updated!");
         } else {
             alert(data.error || data.detail || "Failed to update user");
@@ -521,11 +575,96 @@ const BRANCHES = [
     const collegeNameById = (id: string) =>
         MP_COLLEGES.find((c) => c.id === id)?.name || id;
 
+    // Loading state while verifying existing admin session
     if (authChecking) {
         return (
-        <div className="min-h-screen bg-[#F4F7FE] flex flex-col items-center justify-center p-4">
-            <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-purple-700 mb-3"></div>
-            <p className="text-sm font-bold text-gray-600">Verifying Admin Security Token...</p>
+        <div className="min-h-screen bg-[#0f172a] flex flex-col items-center justify-center p-4 text-white">
+            <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-purple-400 mb-3"></div>
+            <p className="text-sm font-bold text-slate-300">Checking Admin Session...</p>
+        </div>
+        );
+    }
+
+    // Dedicated Admin Login Screen (completely separate from Student Login)
+    if (!adminToken) {
+        return (
+        <div className="min-h-screen bg-gradient-to-br from-slate-950 via-indigo-950 to-slate-900 flex items-center justify-center p-4 font-sans">
+            <div className="w-full max-w-md bg-white rounded-3xl shadow-2xl p-6 sm:p-8 border border-slate-200">
+            <div className="text-center mb-6">
+                <div className="w-14 h-14 bg-gradient-to-br from-purple-700 to-indigo-800 text-white rounded-2xl flex items-center justify-center text-2xl mx-auto mb-3 shadow-lg">
+                🛡️
+                </div>
+                <h1 className="text-2xl font-extrabold text-gray-900">BodhSetu Admin</h1>
+                <p className="text-xs font-semibold text-gray-500 mt-1">
+                Restricted Console — Sirf Authorized Admin ke liye
+                </p>
+            </div>
+
+            {loginError && (
+                <div className="mb-4 bg-red-50 border border-red-200 text-red-700 text-xs font-bold p-3 rounded-xl">
+                ⚠️ {loginError}
+                </div>
+            )}
+
+            <form onSubmit={handleAdminLogin} className="space-y-4">
+                <div>
+                <label className="block text-xs font-extrabold text-gray-700 mb-1.5">
+                    Admin Email
+                </label>
+                <input
+                    required
+                    type="email"
+                    value={loginEmail}
+                    onChange={(e) => setLoginEmail(e.target.value)}
+                    placeholder="admin@email.com"
+                    autoComplete="username"
+                    className="w-full border border-gray-200 rounded-xl px-3.5 py-3 text-sm font-semibold text-gray-900 outline-none focus:border-purple-600 focus:ring-4 focus:ring-purple-50"
+                />
+                </div>
+
+                <div>
+                <label className="block text-xs font-extrabold text-gray-700 mb-1.5">
+                    Secret Password
+                </label>
+                <div className="relative">
+                    <input
+                    required
+                    type={showPassword ? "text" : "password"}
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
+                    placeholder="••••••••••••"
+                    autoComplete="current-password"
+                    className="w-full border border-gray-200 rounded-xl px-3.5 py-3 pr-12 text-sm font-semibold text-gray-900 outline-none focus:border-purple-600 focus:ring-4 focus:ring-purple-50"
+                    />
+                    <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-500 hover:text-purple-700 cursor-pointer"
+                    >
+                    {showPassword ? "Hide" : "Show"}
+                    </button>
+                </div>
+                </div>
+
+                <button
+                type="submit"
+                disabled={isLoggingIn}
+                className="w-full bg-purple-700 hover:bg-purple-800 disabled:opacity-60 text-white font-extrabold py-3 rounded-xl text-sm shadow-md transition cursor-pointer"
+                >
+                {isLoggingIn ? "Verifying..." : "🔐 Sign In to Admin Console"}
+                </button>
+            </form>
+
+            <div className="mt-6 pt-4 border-t border-gray-100 text-center">
+                <button
+                type="button"
+                onClick={() => router.push("/")}
+                className="text-xs font-bold text-gray-500 hover:text-purple-700 transition cursor-pointer"
+                >
+                ← Back to BodhSetu Student Website
+                </button>
+            </div>
+            </div>
         </div>
         );
     }
@@ -548,7 +687,7 @@ const BRANCHES = [
                     SECURED
                     </span>
                 </div>
-                <p className="text-[11px] text-gray-500 font-semibold mt-0.5 truncate max-w-[200px] sm:max-w-none">
+                <p className="text-[11px] text-gray-500 font-semibold mt-0.5 truncate max-w-[180px] sm:max-w-none">
                     {adminEmail}
                 </p>
                 </div>
@@ -556,16 +695,22 @@ const BRANCHES = [
 
             <div className="flex items-center gap-2">
                 <button
-                onClick={() => authToken && loadAllAdminData(authToken)}
+                onClick={() => adminToken && loadAllAdminData(adminToken)}
                 className="text-xs font-bold bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-2 rounded-xl transition cursor-pointer"
                 >
-                🔄 Refresh
+                🔄 <span className="hidden sm:inline">Refresh</span>
                 </button>
                 <button
                 onClick={() => router.push("/")}
-                className="text-xs font-bold bg-purple-50 hover:bg-purple-100 text-purple-700 px-3.5 py-2 rounded-xl border border-purple-200 transition cursor-pointer"
+                className="text-xs font-bold bg-purple-50 hover:bg-purple-100 text-purple-700 px-3 py-2 rounded-xl border border-purple-200 transition cursor-pointer"
                 >
-                ← Student View
+                🌐 <span className="hidden sm:inline">Website</span>
+                </button>
+                <button
+                onClick={handleAdminLogout}
+                className="text-xs font-bold bg-red-50 hover:bg-red-600 text-red-600 hover:text-white px-3 py-2 rounded-xl border border-red-200 transition cursor-pointer"
+                >
+                🚪 Logout
                 </button>
             </div>
             </div>
@@ -601,7 +746,7 @@ const BRANCHES = [
             </div>
             ) : null}
 
-            {/* ================= 1. OVERVIEW TAB ================= */}
+        {/* ================= 1. OVERVIEW TAB ================= */}
             {activeTab === "overview" && (
             <div className="space-y-6">
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1079,7 +1224,7 @@ const BRANCHES = [
                     </label>
                 </div>
                 <button disabled={savingBook} className="w-full bg-blue-600 hover:bg-blue-700 text-white font-extrabold p-3 rounded-xl text-sm cursor-pointer">
-                    {savingBook ? "Saving..." : editingBook ? "Save Book Changes" : "Upload Free Book"}
+                {savingBook ? "Saving..." : editingBook ? "Save Book Changes" : "Upload Free Book"}
                 </button>
                 </form>
             </div>
