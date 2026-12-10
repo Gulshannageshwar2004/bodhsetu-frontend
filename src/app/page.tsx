@@ -458,8 +458,8 @@ export default function DashboardPage() {
         return (
           <div className="animate-fade-in w-full transition-all duration-300">
             <div className="flex items-center gap-4 mb-6">
-               <button onClick={() => setSelectedCategory(null)} className="w-10 h-10 bg-white rounded-full flex items-center justify-center shadow-sm text-gray-600 hover:text-purple-700 hover:shadow-md transition-all font-bold">←</button>
-               <h3 className="text-xl md:text-2xl font-extrabold text-gray-900">Engineering Fields</h3>
+                <button onClick={() => setSelectedCategory(null)} className="w-10 h-10 bg-white rounded-full flex items-center justify-center shadow-sm text-gray-600 hover:text-purple-700 hover:shadow-md transition-all font-bold">←</button>
+                <h3 className="text-xl md:text-2xl font-extrabold text-gray-900">Engineering Fields</h3>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
               {["Computer Science (CSE)", "Computer Science (CSE-DS)", "Computer Science (CSE-AIML)", "Mechanical Engineering", "Civil Engineering", "Electronics (ECE)", "Information Tech (IT)", "Electrical (EE)"].map((field) => {
@@ -811,6 +811,14 @@ export default function DashboardPage() {
                   ) : ( <div className="text-center py-6"><p className="text-xs font-bold text-gray-400">Not any PDF downloaded</p></div> )}
                 </div>
                 <div className="mt-6 flex flex-col gap-2 border-t border-gray-100 pt-4 pb-2">
+                  {isAdmin && (
+                    <button
+                      onClick={() => router.push("/admin")}
+                      className="bg-purple-700 text-white rounded-2xl p-2.5 flex items-center justify-center gap-2 text-sm font-bold hover:bg-purple-800 transition-colors w-full shadow-sm cursor-pointer"
+                    >
+                      <span>🛡️</span> Open Admin Panel
+                    </button>
+                  )}
                   <button onClick={handleLogout} className="bg-red-50 text-red-600 rounded-2xl p-2.5 flex items-center justify-center gap-3 text-sm font-bold hover:bg-red-100 transition-colors w-full shadow-sm">
                     <span className="text-base">🚪</span> Logout Securely
                   </button>
