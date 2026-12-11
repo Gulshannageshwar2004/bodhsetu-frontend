@@ -5,43 +5,43 @@ import React, { useState, useEffect, useCallback, useMemo } from "react";
 const API_BASE = "https://bodhsetu-backend.onrender.com";
 
 interface DailyPoint {
-  date: string;
-  label: string;
-  visits: number;
-  clicks: number;
-  downloads: number;
-  revenue: number;
+    date: string;
+    label: string;
+    visits: number;
+    clicks: number;
+    downloads: number;
+    revenue: number;
 }
 
 interface AnalyticsPayload {
-  days: number;
-  summary: {
-    total_visits: number;
-    unique_visitors: number;
-    total_clicks: number;
-    total_downloads: number;
-    real_revenue: number;
-    real_orders: number;
-    today_visits: number;
-    today_clicks: number;
-    today_downloads: number;
-    today_revenue: number;
-  };
-  daily_series: DailyPoint[];
-  section_breakdown: { name: string; count: number }[];
-  device_stats: { name: string; count: number }[];
-  browser_stats: { name: string; count: number }[];
-  top_items: { title: string; clicks: number; downloads: number }[];
-  recent_logs: {
-    id: number;
-    type: string;
-    page: string;
-    title: string;
-    amount: number;
-    email: string;
-    device: string;
-    browser: string;
-    time: string;
+    days: number;
+    summary: {
+        total_visits: number;
+        unique_visitors: number;
+        total_clicks: number;
+        total_downloads: number;
+        real_revenue: number;
+        real_orders: number;
+        today_visits: number;
+        today_clicks: number;
+        today_downloads: number;
+        today_revenue: number;
+};
+    daily_series: DailyPoint[];
+    section_breakdown: { name: string; count: number }[];
+    device_stats: { name: string; count: number }[];
+    browser_stats: { name: string; count: number }[];
+    top_items: { title: string; clicks: number; downloads: number }[];
+    recent_logs: {
+        id: number;
+        type: string;
+        page: string;
+        title: string;
+        amount: number;
+        email: string;
+        device: string;
+        browser: string;
+        time: string;
 }[];
 }
 
