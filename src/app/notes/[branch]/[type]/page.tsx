@@ -497,15 +497,17 @@ export default function NotesPage({
     if (!targetNote) return;
 
     resumedRef.current = true;
+    const safeAction: "open" | "download" =
+      pending.action === "download" ? "download" : "open";
 
     if (!isPremium) {
-      recordAndExecutePdf(targetNote, pending.action);
+      recordAndExecutePdf(targetNote, safeAction);
       return;
     }
 
     // Premium Note: verify access before executing
     if (isNoteUnlocked(targetNote)) {
-      recordAndExecutePdf(targetNote, pending.action);
+      recordAndExecutePdf(targetNote, safeAction);
     } else {
       const activeEmail =
         userEmail || localStorage.getItem("bodhsetu_user_email") || "";
