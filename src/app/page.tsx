@@ -113,7 +113,7 @@ export default function DashboardPage() {
     }
   };
 
-  const recordBookHistory = (
+const recordBookHistory = (
     bookId: number,
     title: string,
     fileSize?: string
@@ -188,7 +188,8 @@ export default function DashboardPage() {
       id: book.id,
       title: book.title,
       action,
-    });
+    }, { skipRecord: true });
+
     if (res.blocked) {
       setResumeBanner({ title: book.title, url: res.url });
     }
@@ -470,7 +471,7 @@ export default function DashboardPage() {
     // C. Free Book -> record history + auto Open / Download
     if (pending.kind === "book") {
       recordBookHistory(pending.id, pending.title);
-      const res = executePdfAction(pending);
+      const res = executePdfAction(pending, { skipRecord: true });
       if (res.blocked) {
         setResumeBanner({ title: pending.title, url: res.url });
       }

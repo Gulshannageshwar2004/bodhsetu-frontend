@@ -1,43 +1,94 @@
-"use client";
+    "use client";
 
-import React, { useEffect, useState } from "react";
+    import React, { useEffect, useState } from "react";
 
-const API_BASE = "https://bodhsetu-backend.onrender.com";
+    const API_BASE = "https://bodhsetu-backend.onrender.com";
 
-const QUICK_TAGS = [
+    const QUICK_TAGS = [
     "Best Handwritten Notes",
     "Super Clean UI",
     "Fast PDF Downloads",
     "Helpful PYQ Papers",
     "Worth ₹499 Premium",
-];
+    ];
 
 interface PublicReview {
     id: number;
     name: string;
     avatar?: string | null;
     rating: number;
+    books_rating: number;
+    notes_rating: number;
+    website_rating: number;
     tags: string[];
     feedback: string;
     is_premium: boolean;
     date: string;
-}
+    }
 
 interface PublicReviewsResponse {
     average_rating: number;
+    category_averages?: {
+        books: number;
+        notes: number;
+        website: number;
+    };
     total_reviews: number;
     distribution: Record<string, number>;
     reviews: PublicReview[];
 }
 
-export function ReviewModal({
+    function StarRow({
+    label,
+    icon,
+    value,
+    onChange,
+    }: {
+    label: string;
+    icon: string;
+    value: number;
+    onChange: (val: number) => void;
+}) {
+    const [hover, setHover] = useState(0);
+    return (
+        <div className="flex items-center justify-between gap-2 bg-slate-50 border border-slate-100 rounded-xl px-3 py-2">
+        <div className="flex items-center gap-2 min-w-0">
+            <span className="text-base shrink-0">{icon}</span>
+            <span className="text-xs font-extrabold text-gray-800 truncate">
+            {label}
+            </span>
+        </div>
+        <div className="flex items-center gap-1 shrink-0">
+            {[1, 2, 3, 4, 5].map((star) => (
+            <button
+                key={star}
+                type="button"
+                onMouseEnter={() => setHover(star)}
+                onMouseLeave={() => setHover(0)}
+                onClick={() => onChange(star)}
+                className={`text-xl leading-none transition-transform hover:scale-125 cursor-pointer ${
+                star <= (hover || value) ? "text-amber-400" : "text-gray-200"
+                }`}
+            >
+                ★
+            </button>
+            ))}
+            <span className="text-[11px] font-extrabold text-indigo-700 w-7 text-right">
+            {value}/5
+            </span>
+        </div>
+        </div>
+    );
+    }
+
+    export function ReviewModal({
     isOpen,
     userEmail,
     mode = "normal",
     onClose,
     onSubmitted,
     onSkipAndLogout,
-}: {
+    }: {
     isOpen: boolean;
     userEmail: string | null;
     mode?: "normal" | "logout";
@@ -45,21 +96,30 @@ export function ReviewModal({
     onSubmitted?: () => void;
     onSkipAndLogout?: () => void;
     }) {
-    const [rating, setRating] = useState(5);
-    const [hoverRating, setHoverRating] = useState(0);
+    const [booksRating, setBooksRating] = useState(5);
+    const [notesRating, setNotesRating] = useState(5);
+    const [websiteRating, setWebsiteRating] = useState(5);
     const [selectedTags, setSelectedTags] = useState<string[]>([]);
     const [feedback, setFeedback] = useState("");
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [doneMsg, setDoneMsg] = useState<string | null>(null);
 
-useEffect(() => {
+    const overallRating = Math.max(
+        1,
+        Math.min(5, Math.round((booksRating + notesRating + websiteRating) / 3))
+    );
+    const exactAverage = ((booksRating + notesRating + websiteRating) / 3).toFixed(1);
+
+    useEffect(() => {
         if (!isOpen || !userEmail) return;
         setDoneMsg(null);
         fetch(`${API_BASE}/api/reviews/my-status?email=${encodeURIComponent(userEmail)}`)
         .then((res) => res.json())
         .then((data) => {
             if (data?.has_reviewed && data?.review) {
-            setRating(data.review.rating || 5);
+            setBooksRating(data.review.books_rating || data.review.rating || 5);
+            setNotesRating(data.review.notes_rating || data.review.rating || 5);
+            setWebsiteRating(data.review.website_rating || data.review.rating || 5);
             setFeedback(data.review.feedback || "");
             setSelectedTags(
                 (data.review.tags || "")
@@ -74,23 +134,26 @@ useEffect(() => {
 
     if (!isOpen) return null;
 
-const toggleTag = (tag: string) => {
-    setSelectedTags((prev) =>
+    const toggleTag = (tag: string) => {
+        setSelectedTags((prev) =>
         prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
-    );
-};
+        );
+    };
 
-const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!userEmail) return;
-    setIsSubmitting(true);
-    try {
+    const handleSubmit = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!userEmail) return;
+        setIsSubmitting(true);
+        try {
         const res = await fetch(`${API_BASE}/api/reviews/submit`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
             email: userEmail,
-            rating,
+            rating: overallRating,
+            books_rating: booksRating,
+            notes_rating: notesRating,
+            website_rating: websiteRating,
             tags: selectedTags.join(", "),
             feedback: feedback.trim(),
             }),
@@ -115,13 +178,8 @@ const handleSubmit = async (e: React.FormEvent) => {
         alert("Network error while saving review.");
         } finally {
         setIsSubmitting(false);
-    }
-};
-
-const ratingLabel =
-        ["", "Needs Improvement", "Fair", "Good", "Very Good", "Awesome! Love it"][
-        hoverRating || rating
-        ] || "";
+        }
+    };
 
     return (
         <div
@@ -129,7 +187,7 @@ const ratingLabel =
         onClick={onClose}
         >
         <div
-            className="bg-white rounded-3xl shadow-2xl max-w-md w-full p-6 relative"
+            className="bg-white rounded-3xl shadow-2xl max-w-md w-full p-5 sm:p-6 relative max-h-[92vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
         >
             <button
@@ -152,7 +210,7 @@ const ratingLabel =
             <form onSubmit={handleSubmit}>
                 <div className="text-center mb-4">
                 <span className="inline-block bg-amber-50 text-amber-700 text-[10px] font-extrabold px-3 py-1 rounded-full mb-2">
-                    ⭐ STUDENT FEEDBACK • EARN +20 POINTS
+                    ⭐ MULTI-CATEGORY FEEDBACK • +20 POINTS
                 </span>
                 <h3 className="text-lg font-extrabold text-gray-900">
                     {mode === "logout"
@@ -160,37 +218,40 @@ const ratingLabel =
                     : "BodhSetu kaisa laga?"}
                 </h3>
                 <p className="text-xs text-gray-500 mt-0.5">
-                    Aapka 10-second ka feedback baaki students ki help karega.
+                    Books, Notes aur Website teeno ko alag-alag rate karein
                 </p>
                 </div>
 
-                {/* Interactive 5 Stars */}
-                <div className="flex flex-col items-center mb-4">
-                <div className="flex items-center gap-2">
-                    {[1, 2, 3, 4, 5].map((star) => (
-                    <button
-                        key={star}
-                        type="button"
-                        onMouseEnter={() => setHoverRating(star)}
-                        onMouseLeave={() => setHoverRating(0)}
-                        onClick={() => setRating(star)}
-                        className={`text-3xl transition-transform hover:scale-125 cursor-pointer ${
-                        star <= (hoverRating || rating)
-                            ? "text-amber-400"
-                            : "text-gray-200"
-                        }`}
-                    >
-                        ★
-                    </button>
-                    ))}
+                {/* Category-wise 5-Star Ratings */}
+                <div className="space-y-2 mb-3">
+                <StarRow
+                    icon="📚"
+                    label="Books Experience"
+                    value={booksRating}
+                    onChange={setBooksRating}
+                />
+                <StarRow
+                    icon="📝"
+                    label="Handwritten Notes"
+                    value={notesRating}
+                    onChange={setNotesRating}
+                />
+                <StarRow
+                    icon="⚡"
+                    label="Website UI & Speed"
+                    value={websiteRating}
+                    onChange={setWebsiteRating}
+                />
                 </div>
-                <span className="text-xs font-extrabold text-indigo-700 mt-1">
-                    {ratingLabel} ({rating}/5)
-                </span>
+
+                {/* Auto Overall Score Pill */}
+                <div className="flex items-center justify-center gap-2 mb-3.5 text-xs font-extrabold text-indigo-700 bg-indigo-50 py-1.5 rounded-xl">
+                <span>Overall Rating:</span>
+                <span className="text-amber-500 text-sm">★ {exactAverage} / 5</span>
                 </div>
 
                 {/* Quick Tags */}
-                <div className="flex flex-wrap gap-1.5 justify-center mb-4">
+                <div className="flex flex-wrap gap-1.5 justify-center mb-3.5">
                 {QUICK_TAGS.map((tag) => {
                     const active = selectedTags.includes(tag);
                     return (
@@ -258,9 +319,9 @@ const ratingLabel =
         </div>
         </div>
     );
-}
+    }
 
-export function PublicReviewsSection({
+    export function PublicReviewsSection({
     isLoggedIn,
     refreshKey = 0,
     onOpenWriteReview,
@@ -270,24 +331,25 @@ export function PublicReviewsSection({
     refreshKey?: number;
     onOpenWriteReview: () => void;
     onRequireLogin: () => void;
-}) {
-const [data, setData] = useState<PublicReviewsResponse | null>(null);
+    }) {
+    const [data, setData] = useState<PublicReviewsResponse | null>(null);
 
-useEffect(() => {
+    useEffect(() => {
         fetch(`${API_BASE}/api/reviews/public`)
         .then((res) => (res.ok ? res.json() : null))
         .then((json) => {
             if (json && Array.isArray(json.reviews)) setData(json);
         })
         .catch(() => {});
-}, [refreshKey]);
+    }, [refreshKey]);
 
-const total = data?.total_reviews || 0;
-const avg = data?.average_rating || 0;
+    const total = data?.total_reviews || 0;
+    const avg = data?.average_rating || 0;
+    const cat = data?.category_averages;
 
-return (
+    return (
         <section className="w-full bg-white rounded-3xl border border-gray-100 shadow-sm p-5 md:p-7">
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
             <div>
             <h2 className="text-xl md:text-2xl font-extrabold text-gray-900 flex items-center gap-2">
                 <span>⭐ Student Ratings &amp; Feedback</span>
@@ -298,7 +360,7 @@ return (
                 )}
             </h2>
             <p className="text-xs md:text-sm text-gray-500 font-medium mt-0.5">
-                Real verified reviews from BodhSetu students
+                Real verified ratings across Books, Notes &amp; Website
             </p>
             </div>
 
@@ -310,6 +372,30 @@ return (
             ✍️ Write a Review
             </button>
         </div>
+
+        {/* Category Breakdown Strip */}
+        {total > 0 && cat && (
+            <div className="grid grid-cols-3 gap-2.5 mb-5">
+            <div className="bg-indigo-50/70 border border-indigo-100 rounded-2xl p-3 text-center">
+                <div className="text-[11px] font-bold text-indigo-700">📚 Books</div>
+                <div className="text-lg font-black text-gray-900">
+                {cat.books.toFixed(1)} <span className="text-amber-400">★</span>
+                </div>
+            </div>
+            <div className="bg-purple-50/70 border border-purple-100 rounded-2xl p-3 text-center">
+                <div className="text-[11px] font-bold text-purple-700">📝 Notes</div>
+                <div className="text-lg font-black text-gray-900">
+                {cat.notes.toFixed(1)} <span className="text-amber-400">★</span>
+                </div>
+            </div>
+            <div className="bg-emerald-50/70 border border-emerald-100 rounded-2xl p-3 text-center">
+                <div className="text-[11px] font-bold text-emerald-700">⚡ Website</div>
+                <div className="text-lg font-black text-gray-900">
+                {cat.website.toFixed(1)} <span className="text-amber-400">★</span>
+                </div>
+            </div>
+            </div>
+        )}
 
         {/* Rating Summary + Star Distribution Bars */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-5 mb-6 bg-slate-50 rounded-2xl p-4 border border-slate-100">
@@ -390,6 +476,19 @@ return (
 
                     <span className="text-xs font-extrabold bg-amber-50 text-amber-600 px-2 py-0.5 rounded-lg shrink-0">
                     {rev.rating} ★
+                    </span>
+                </div>
+
+                {/* Per-category mini ratings */}
+                <div className="flex flex-wrap gap-1.5 text-[10px] font-bold text-slate-600">
+                    <span className="bg-white border border-slate-200 px-2 py-0.5 rounded-md">
+                    📚 {rev.books_rating}★
+                    </span>
+                    <span className="bg-white border border-slate-200 px-2 py-0.5 rounded-md">
+                    📝 {rev.notes_rating}★
+                    </span>
+                    <span className="bg-white border border-slate-200 px-2 py-0.5 rounded-md">
+                    ⚡ {rev.website_rating}★
                     </span>
                 </div>
 
