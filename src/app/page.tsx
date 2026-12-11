@@ -3,6 +3,7 @@ import React, { useState, useRef, useEffect } from "react";
 import PricingAndFooter from "../components/PricingAndFooter";
 import { useRouter } from "next/navigation";
 import TrendingBooksSection from "../components/TrendingBooksSection";
+import SaveWishlistButtons from "../components/SaveWishlistButtons";
 import {
   isStudentLoggedIn,
   savePendingAction,
@@ -906,12 +907,18 @@ const recordBookHistory = (
     if (activeTab === "books") {
       return (
         <div className="animate-fade-in w-full transition-all duration-300">
-          <div className="flex justify-between items-center mb-6">
-            <h3 className="text-xl md:text-2xl font-extrabold text-gray-900">
-              Top Books Library
-            </h3>
+          <div className="flex flex-wrap justify-between items-center gap-3 mb-6">
+            <div>
+              <h3 className="text-xl md:text-2xl font-extrabold text-gray-900">
+                Top Books Library
+              </h3>
+              <p className="text-xs md:text-sm text-gray-500 font-medium mt-0.5">
+                Tap any book for details, student reviews &amp; free PDF download
+              </p>
+            </div>
             {isAdmin && (
               <button
+                type="button"
                 onClick={() => setShowBookUploadModal(true)}
                 className="bg-blue-600 text-white px-4 py-2 rounded-xl text-sm font-bold shadow-md hover:bg-blue-700 transition-all flex items-center gap-2 cursor-pointer"
               >
@@ -921,124 +928,66 @@ const recordBookHistory = (
           </div>
 
           {allBooks.length > 0 ? (
-            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3.5 sm:gap-5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-3.5 sm:gap-5">
               {allBooks.map((book, idx) => (
                 <div
                   key={book.id || idx}
-                  className="group relative flex flex-col bg-white rounded-xl shadow-md hover:shadow-lg transition-all border border-gray-100 overflow-hidden"
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => router.push(`/books/${book.id}`)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      router.push(`/books/${book.id}`);
+                    }
+                  }}
+                  className="group relative aspect-[2/3] w-full rounded-2xl shadow-sm hover:shadow-xl transition-all duration-300 hover:-translate-y-1 border border-gray-100 hover:border-purple-200 overflow-hidden bg-gradient-to-br from-indigo-100 to-purple-100 cursor-pointer"
                 >
-                  <div
-                    onClick={() => handleLibraryBookAction(book, "open")}
-                    className="aspect-[2/3] w-full relative overflow-hidden bg-gradient-to-br from-indigo-100 to-purple-100 cursor-pointer"
-                  >
-                    {book.thumbnail_path ? (
-                      <img
-                        src={book.thumbnail_path}
-                        alt={book.title}
-                        onError={(e) => {
-                          (e.currentTarget as HTMLImageElement).style.display =
-                            "none";
-                        }}
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                      />
-                    ) : null}
-                    {isAdmin && (
-                      <button
-                        type="button"
-                        title="Edit Book & Thumbnail"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          openEditBookModal(book);
-                        }}
-                        className="absolute top-2.5 left-2.5 z-10 w-7 h-7 bg-white/95 hover:bg-purple-600 hover:text-white text-purple-700 rounded-full flex items-center justify-center text-xs shadow-md transition-colors cursor-pointer"
-                      >
-                        ✏️
-                      </button>
-                    )}
-                    <span className="absolute top-2.5 right-2.5 bg-green-600 text-white text-[10px] font-extrabold px-2.5 py-0.5 rounded-full shadow">
-                      FREE
-                    </span>
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent flex flex-col justify-end p-4">
-                      <span className="bg-white/20 backdrop-blur-md text-white text-[9px] font-bold px-2 py-0.5 rounded-full w-max mb-2 border border-white/30">
+                  {book.thumbnail_path ? (
+                    <img
+                      src={book.thumbnail_path}
+                      alt={book.title}
+                      onError={(e) => {
+                        (e.currentTarget as HTMLImageElement).style.display =
+                          "none";
+                      }}
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center text-5xl">
+                      📚
+                    </div>
+                  )}
+
+                  {/* FREE Badge */}
+                  <span className="absolute top-2.5 right-2.5 z-10 bg-green-600 text-white text-[10px] font-extrabold px-2.5 py-0.5 rounded-full shadow">
+                    FREE
+                  </span>
+
+                  {/* Wishlist & Save Floating Icons */}
+                  <SaveWishlistButtons
+                    itemKind="book"
+                    itemId={book.id}
+                    title={book.title}
+                    category={book.category}
+                    thumbnailUrl={book.thumbnail_path || ""}
+                    targetUrl={`/books/${book.id}`}
+                    onRequireLogin={() => setShowLoginModal(true)}
+                  />
+
+                  {/* Bottom Title Overlay */}
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent flex flex-col justify-end p-3 sm:p-3.5 pointer-events-none">
+                    {book.category && (
+                      <span className="bg-white/20 backdrop-blur-md text-white text-[9px] font-bold px-2 py-0.5 rounded-full w-max mb-1.5 border border-white/30">
                         {book.category}
                       </span>
-                      <h4 className="font-extrabold text-sm md:text-base leading-tight text-white drop-shadow-md line-clamp-2">
-                        {book.title}
-                      </h4>
-                    </div>
-                  </div>
-                  <div className="p-2.5 bg-white flex flex-col gap-2">
-                    <div className="flex items-center gap-1.5 w-full">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleLibraryBookAction(book, "open");
-                        }}
-                        className="h-8 px-2 sm:px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap transition active:scale-95 cursor-pointer"
-                      >
-                        <svg
-                          className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0 text-indigo-600"
-                          fill="none"
-                          viewBox="0 0 24 24"
-                          stroke="currentColor"
-                          strokeWidth={2.2}
-                        >
-                          <path
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            d="M2.036 12.322a1.012 1.012 0 010-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178z"
-                          />
-                          <path
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
-                          />
-                        </svg>
-                        Open
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleLibraryBookAction(book, "download");
-                        }}
-                        className="flex-1 h-8 px-2 sm:px-2.5 rounded-lg bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap shadow-sm transition active:scale-95 cursor-pointer"
-                      >
-                        <svg
-                          className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0"
-                          fill="none"
-                          viewBox="0 0 24 24"
-                          stroke="currentColor"
-                          strokeWidth={2.3}
-                        >
-                          <path
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3"
-                          />
-                        </svg>
-                        Download
-                      </button>
-                    </div>
-                    {isAdmin && (
-                      <div className="flex gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => openEditBookModal(book)}
-                          className="flex-1 text-purple-600 hover:text-white hover:bg-purple-600 text-[10px] font-bold py-1.5 rounded-md transition-colors border border-purple-200 flex items-center justify-center gap-1 cursor-pointer"
-                        >
-                          ✏️ Edit
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteBook(book.id)}
-                          className="flex-1 text-red-500 hover:text-white hover:bg-red-500 text-[10px] font-bold py-1.5 rounded-md transition-colors border border-red-100 flex items-center justify-center gap-1 cursor-pointer"
-                        >
-                          🗑️ Delete
-                        </button>
-                      </div>
                     )}
+                    <h4 className="font-extrabold text-xs sm:text-sm md:text-base leading-tight text-white drop-shadow-md line-clamp-2">
+                      {book.title}
+                    </h4>
+                    <span className="mt-1.5 text-[10px] font-bold text-purple-200 opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                      View Book &amp; Reviews →
+                    </span>
                   </div>
                 </div>
               ))}

@@ -1,22 +1,18 @@
 "use client";
 
 import React from "react";
-import {
-    isStudentLoggedIn,
-    savePendingAction,
-    executePdfAction,
-} from "../utils/pendingAction";
-import SaveWishlistButtons from "../components/SaveWishlistButtons";
-// (TrendingBooksSection.tsx mein same folder hai toh: "./SaveWishlistButtons")
+import { useRouter } from "next/navigation";
+import SaveWishlistButtons from "./SaveWishlistButtons";
+
 export interface BookItem {
-    id: number;
-    title: string;
-    category?: string;
-    thumbnail_path?: string;
-    file_path?: string;
-    file_size?: string;
-    price?: number;
-    }
+  id: number;
+  title: string;
+  category?: string;
+  thumbnail_path?: string;
+  file_path?: string;
+  file_size?: string;
+  price?: number;
+}
 
 interface TrendingBooksSectionProps {
     books: BookItem[];
@@ -25,26 +21,16 @@ interface TrendingBooksSectionProps {
     onRequireLogin?: () => void;
     }
 
-export default function TrendingBooksSection({
+    export default function TrendingBooksSection({
     books,
     onShowAllBooks,
     onRequireLogin,
     }: TrendingBooksSectionProps) {
-    const trendingBooks = books.slice(0, 4);
+    const router = useRouter();
+    const trendingBooks = (books || []).slice(0, 4);
 
-    const handleBookAction = (book: BookItem, action: "open" | "download") => {
-        if (!isStudentLoggedIn()) {
-        savePendingAction({
-            kind: "book",
-            action,
-            id: book.id,
-            title: book.title,
-            returnPath: window.location.pathname,
-        });
-        onRequireLogin?.();
-        return;
-        }
-        executePdfAction({ kind: "book", id: book.id, title: book.title, action });
+    const openBookDetail = (bookId: number) => {
+        router.push(`/books/${bookId}`);
     };
 
     return (
@@ -58,7 +44,7 @@ export default function TrendingBooksSection({
                 </span>
             </h2>
             <p className="text-xs md:text-sm text-gray-500 font-medium mt-0.5">
-                Recommended digital books for study, learning &amp; personal growth
+                Tap any book for details, student reviews &amp; free PDF download
             </p>
             </div>
 
@@ -76,98 +62,58 @@ export default function TrendingBooksSection({
             {trendingBooks.map((book) => (
                 <div
                 key={book.id}
-                onClick={() => handleBookAction(book, "open")}
-                className="group relative flex flex-col bg-white rounded-2xl shadow-sm hover:shadow-lg transition-all border border-gray-100 hover:border-purple-200 overflow-hidden cursor-pointer"
+                role="button"
+                tabIndex={0}
+                onClick={() => openBookDetail(book.id)}
+                onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    openBookDetail(book.id);
+                    }
+                }}
+                className="group relative aspect-[2/3] w-full rounded-2xl shadow-sm hover:shadow-xl transition-all duration-300 hover:-translate-y-1 border border-gray-100 hover:border-purple-200 overflow-hidden bg-gray-100 cursor-pointer"
                 >
-                <div className="aspect-[2/3] w-full relative overflow-hidden bg-gray-100">
-                    {book.thumbnail_path ? (
+                {book.thumbnail_path ? (
                     <img
-                        src={book.thumbnail_path}
-                        alt={book.title}
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                    src={book.thumbnail_path}
+                    alt={book.title}
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                     />
-                    ) : (
+                ) : (
                     <div className="w-full h-full flex items-center justify-center bg-purple-50 text-5xl">
-                        📚
+                    📚
                     </div>
-                    )}
+                )}
 
-                    <span className="absolute top-3 right-3 bg-green-600 text-white text-[10px] font-extrabold px-2.5 py-0.5 rounded-full shadow">
+                {/* FREE Badge */}
+                <span className="absolute top-2.5 right-2.5 z-10 bg-green-600 text-white text-[10px] font-extrabold px-2.5 py-0.5 rounded-full shadow">
                     FREE
-                    </span>
-                    <SaveWishlistButtons
-                        itemKind="book"
-                        itemId={book.id}
-                        title={book.title}
-                        category={book.category}
-                        thumbnailUrl={book.thumbnail_path || ""}
-                        targetUrl={`https://bodhsetu-backend.onrender.com/api/books/file/${book.id}`}
-                        onRequireLogin={onRequireLogin}
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent flex flex-col justify-end p-3.5 md:p-4">
-                    {book.category && (
-                        <span className="bg-white/20 backdrop-blur-md text-white text-[9px] font-bold px-2 py-0.5 rounded-full w-max mb-1.5 border border-white/30">
-                        {book.category}
-                        </span>
-                    )}
-                    <h3 className="font-extrabold text-sm md:text-base leading-tight text-white drop-shadow-md line-clamp-2">
-                        {book.title}
-                    </h3>
-                    </div>
-                </div>
+                </span>
 
-                <div className="p-2 sm:p-2.5 bg-white flex items-center gap-1.5 w-full">
-                    <button
-                    type="button"
-                    onClick={(e) => {
-                        e.stopPropagation();
-                        handleBookAction(book, "open");
-                    }}
-                    className="h-8 px-2 sm:px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap transition active:scale-95 cursor-pointer"
-                    >
-                    <svg
-                        className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0 text-indigo-600"
-                        fill="none"
-                        viewBox="0 0 24 24"
-                        stroke="currentColor"
-                        strokeWidth={2.2}
-                    >
-                        <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        d="M2.036 12.322a1.012 1.012 0 010-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178z"
-                        />
-                        <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
-                        />
-                    </svg>
-                    Open
-                    </button>
-                    <button
-                    type="button"
-                    onClick={(e) => {
-                        e.stopPropagation();
-                        handleBookAction(book, "download");
-                    }}
-                    className="flex-1 h-8 px-2 sm:px-2.5 rounded-lg bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap shadow-sm transition active:scale-95 cursor-pointer"
-                    >
-                    <svg
-                        className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0"
-                        fill="none"
-                        viewBox="0 0 24 24"
-                        stroke="currentColor"
-                        strokeWidth={2.3}
-                    >
-                        <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3"
-                        />
-                    </svg>
-                    Download
-                    </button>
+                {/* Wishlist & Save Floating Icons (stopPropagation built-in) */}
+                <SaveWishlistButtons
+                    itemKind="book"
+                    itemId={book.id}
+                    title={book.title}
+                    category={book.category}
+                    thumbnailUrl={book.thumbnail_path || ""}
+                    targetUrl={`/books/${book.id}`}
+                    onRequireLogin={() => onRequireLogin?.()}
+                />
+
+                {/* Bottom Title Overlay */}
+                <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent flex flex-col justify-end p-3 sm:p-3.5 md:p-4 pointer-events-none">
+                    {book.category && (
+                    <span className="bg-white/20 backdrop-blur-md text-white text-[9px] font-bold px-2 py-0.5 rounded-full w-max mb-1.5 border border-white/30">
+                        {book.category}
+                    </span>
+                    )}
+                    <h3 className="font-extrabold text-xs sm:text-sm md:text-base leading-tight text-white drop-shadow-md line-clamp-2">
+                    {book.title}
+                    </h3>
+                    <span className="mt-1.5 text-[10px] font-bold text-purple-200 opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                    View Book &amp; Reviews →
+                    </span>
                 </div>
                 </div>
             ))}
