@@ -544,44 +544,47 @@ export default function DashboardPage() {
                     </div>
                   </div>
                   <div className="p-3 bg-white flex flex-col gap-2">
-                    <div className="flex items-center gap-2 mt-2 w-full">
+                    <div className="flex items-center gap-1.5 mt-2 w-full">
                       <a
                         href={`https://bodhsetu-backend.onrender.com/api/books/file/${book.id}`}
                         target="_blank"
                         rel="noopener noreferrer"
                         onClick={(e) => e.stopPropagation()}
-                        className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-extrabold transition">
-                        👁️ Open
+                        className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap transition active:scale-95"
+                      >
+                        <svg className="w-3.5 h-3.5 shrink-0 text-indigo-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M2.036 12.322a1.012 1.012 0 010-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178z" />
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                        </svg>
+                        Open
                       </a>
                       <a
                         href={`https://bodhsetu-backend.onrender.com/api/books/file/${book.id}?download=1`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          // Agar purane button par koi onClick (jaise handleDownload / recordDownload) laga tha, toh use yahan call kar dena
-                          }}
-                          className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold shadow-sm transition">
-                          ⬇️ Download
+                        onClick={(e) => e.stopPropagation()}
+                        className="flex-1 h-8 px-2.5 rounded-lg bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap shadow-sm transition active:scale-95">
+                        <svg className="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.3}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
+                        </svg>
+                        Download
                       </a>
-                    </div>
-                        {isAdmin && (
-                          <div className="flex gap-1.5">
-                            <button
+                  </div>
+                    {isAdmin && (
+                      <div className="flex gap-1.5">
+                          <button
                               type="button"
                               onClick={() => openEditBookModal(book)}
-                              className="flex-1 text-purple-600 hover:text-white hover:bg-purple-600 text-[10px] font-bold py-1.5 rounded-md transition-colors border border-purple-200 flex items-center justify-center gap-1"
-                            >
+                              className="flex-1 text-purple-600 hover:text-white hover:bg-purple-600 text-[10px] font-bold py-1.5 rounded-md transition-colors border border-purple-200 flex items-center justify-center gap-1">
                               ✏️ Edit
-                            </button>
-                            <button
+                          </button>
+                          <button
                               type="button"
                               onClick={() => handleDeleteBook(book.id)}
-                              className="flex-1 text-red-500 hover:text-white hover:bg-red-500 text-[10px] font-bold py-1.5 rounded-md transition-colors border border-red-100 flex items-center justify-center gap-1"
-                            >
+                              className="flex-1 text-red-500 hover:text-white hover:bg-red-500 text-[10px] font-bold py-1.5 rounded-md transition-colors border border-red-100 flex items-center justify-center gap-1">
                               🗑️ Delete
-                            </button>
-                          </div>
-                        )}
+                          </button>
                       </div>
+                    )}
+                  </div>
                     </div>
                   ))}
             </div>
@@ -829,14 +832,7 @@ export default function DashboardPage() {
                   ) : ( <div className="text-center py-6"><p className="text-xs font-bold text-gray-400">Not any PDF downloaded</p></div> )}
                 </div>
                 <div className="mt-6 flex flex-col gap-2 border-t border-gray-100 pt-4 pb-2">
-                  {isAdmin && (
-                    <button
-                      onClick={() => router.push("/admin")}
-                      className="bg-purple-700 text-white rounded-2xl p-2.5 flex items-center justify-center gap-2 text-sm font-bold hover:bg-purple-800 transition-colors w-full shadow-sm cursor-pointer"
-                    >
-                      <span>🛡️</span> Open Admin Panel
-                    </button>
-                  )}
+                  
                   <button onClick={handleLogout} className="bg-red-50 text-red-600 rounded-2xl p-2.5 flex items-center justify-center gap-3 text-sm font-bold hover:bg-red-100 transition-colors w-full shadow-sm">
                     <span className="text-base">🚪</span> Logout Securely
                   </button>
