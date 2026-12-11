@@ -12,7 +12,7 @@ import {
 import PremiumMembershipCard from "../components/PremiumMembershipCard";
 import {
   ReviewModal,
-  PublicReviewsSection,
+  
 } from "../components/ReviewFeedbackSystem";
 
 const API_BASE = "https://bodhsetu-backend.onrender.com";
@@ -1112,16 +1112,6 @@ const recordBookHistory = (
           onRequireLogin={() => setShowLoginModal(true)}
         />
 
-        {/* Public Verified Student Ratings & Feedback Wall */}
-        <PublicReviewsSection
-          isLoggedIn={isLoggedIn}
-          refreshKey={engagementRefreshKey}
-          onOpenWriteReview={() => {
-            setReviewModalMode("normal");
-            setShowReviewModal(true);
-          }}
-          onRequireLogin={() => setShowLoginModal(true)}
-        />
 
         <PricingAndFooter
           onGetPremium={() =>

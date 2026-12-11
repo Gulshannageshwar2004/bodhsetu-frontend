@@ -2,11 +2,12 @@
 
 import React from "react";
 import {
-  isStudentLoggedIn,
-  savePendingAction,
-  executePdfAction,
+    isStudentLoggedIn,
+    savePendingAction,
+    executePdfAction,
 } from "../utils/pendingAction";
-
+import SaveWishlistButtons from "../components/SaveWishlistButtons";
+// (TrendingBooksSection.tsx mein same folder hai toh: "./SaveWishlistButtons")
 export interface BookItem {
     id: number;
     title: string;
@@ -94,7 +95,15 @@ export default function TrendingBooksSection({
                     <span className="absolute top-3 right-3 bg-green-600 text-white text-[10px] font-extrabold px-2.5 py-0.5 rounded-full shadow">
                     FREE
                     </span>
-
+                    <SaveWishlistButtons
+                        itemKind="book"
+                        itemId={book.id}
+                        title={book.title}
+                        category={book.category}
+                        thumbnailUrl={book.thumbnail_path || ""}
+                        targetUrl={`https://bodhsetu-backend.onrender.com/api/books/file/${book.id}`}
+                        onRequireLogin={onRequireLogin}
+                    />
                     <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent flex flex-col justify-end p-3.5 md:p-4">
                     {book.category && (
                         <span className="bg-white/20 backdrop-blur-md text-white text-[9px] font-bold px-2 py-0.5 rounded-full w-max mb-1.5 border border-white/30">

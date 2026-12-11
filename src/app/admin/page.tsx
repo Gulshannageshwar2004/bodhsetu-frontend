@@ -3,20 +3,21 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import AdminAnalyticsView from "../../components/AdminAnalyticsView";
+import AdminReviewsPanel from "../../components/AdminReviewsPanel";
 
 const API_BASE = "https://bodhsetu-backend.onrender.com";
 const ADMIN_TOKEN_KEY = "bodhsetu_admin_token";
 const ADMIN_PROFILE_KEY = "bodhsetu_admin_profile";
 
 const BRANCHES = [
-    { slug: "cse", label: "CSE" },
-    { slug: "cse-ds", label: "CSE-DS" },
-    { slug: "cse-aiml", label: "CSE-AIML" },
-    { slug: "it", label: "IT" },
-    { slug: "ece", label: "ECE" },
-    { slug: "me", label: "ME" },
-    { slug: "ce", label: "CE" },
-    { slug: "ee", label: "EE" },
+  { slug: "cse", label: "CSE" },
+  { slug: "cse-ds", label: "CSE-DS" },
+  { slug: "cse-aiml", label: "CSE-AIML" },
+  { slug: "it", label: "IT" },
+  { slug: "ece", label: "ECE" },
+  { slug: "me", label: "ME" },
+  { slug: "ce", label: "CE" },
+  { slug: "ee", label: "EE" },
 ];
 
 const BOOK_CATEGORIES = [
@@ -44,7 +45,15 @@ const MP_COLLEGES = [
 
 const SEMESTERS = ["Sem 1", "Sem 2", "Sem 3", "Sem 4", "Sem 5", "Sem 6", "Sem 7", "Sem 8"];
 
-type AdminTab = "dashboard" | "books" | "notes" | "pyqs" | "users" | "analytics" | "settings";
+type AdminTab =
+  | "dashboard"
+  | "books"
+  | "notes"
+  | "pyqs"
+  | "users"
+  | "reviews"
+  | "analytics"
+  | "settings";
 
 export default function AdminDashboardPage() {
   const router = useRouter();
@@ -88,6 +97,7 @@ export default function AdminDashboardPage() {
   const [notes, setNotes] = useState<any[]>([]);
   const [pyqs, setPyqs] = useState<any[]>([]);
   const [users, setUsers] = useState<any[]>([]);
+  const [reviewsCount, setReviewsCount] = useState<number>(0);
   const [isLoadingData, setIsLoadingData] = useState(false);
 
   // Tab Filters
@@ -228,12 +238,13 @@ export default function AdminDashboardPage() {
     setIsLoadingData(true);
     try {
       const headers = { Authorization: `Bearer ${token}` };
-      const [ovRes, booksRes, notesRes, pyqsRes, usersRes] = await Promise.all([
+      const [ovRes, booksRes, notesRes, pyqsRes, usersRes, reviewsRes] = await Promise.all([
         fetch(`${API_BASE}/api/admin/overview`, { headers }),
         fetch(`${API_BASE}/api/books/all`),
         fetch(`${API_BASE}/api/admin/branch-notes/all`, { headers }),
         fetch(`${API_BASE}/api/pyqs/`),
         fetch(`${API_BASE}/api/admin/users`, { headers }),
+        fetch(`${API_BASE}/api/admin/reviews`).catch(() => null),
       ]);
 
       if (ovRes.status === 401 || ovRes.status === 403) {
@@ -242,12 +253,13 @@ export default function AdminDashboardPage() {
         return;
       }
 
-      const [ovData, booksData, notesData, pyqsData, usersData] = await Promise.all([
+      const [ovData, booksData, notesData, pyqsData, usersData, reviewsData] = await Promise.all([
         ovRes.json().catch(() => ({})),
         booksRes.json().catch(() => []),
         notesRes.json().catch(() => []),
         pyqsRes.json().catch(() => []),
         usersRes.json().catch(() => []),
+        reviewsRes ? reviewsRes.json().catch(() => ({})) : Promise.resolve({}),
       ]);
 
       if (ovData && !ovData.error) setOverview(ovData);
@@ -255,6 +267,9 @@ export default function AdminDashboardPage() {
       if (Array.isArray(notesData)) setNotes(notesData);
       if (Array.isArray(pyqsData)) setPyqs(pyqsData);
       if (Array.isArray(usersData)) setUsers(usersData);
+      if (reviewsData?.summary?.total !== undefined) {
+        setReviewsCount(Number(reviewsData.summary.total) || 0);
+      }
     } catch (err) {
       console.error("Failed loading admin data", err);
     } finally {
@@ -271,9 +286,6 @@ export default function AdminDashboardPage() {
   // Derived Real-Time Metrics
   const totalPdfs = overview.total_books + overview.total_notes + overview.total_pyqs;
   const freeUsersCount = Math.max(0, overview.total_users - overview.premium_users);
-  const premiumPercent = overview.total_users > 0
-    ? Math.round((overview.premium_users / overview.total_users) * 100)
-    : 0;
   const estRevenue = overview.premium_users * 499 + overview.single_note_unlocks * 19;
 
   // Dynamic Today's Date
@@ -291,9 +303,27 @@ export default function AdminDashboardPage() {
     if (!q) return null;
     return {
       books: books.filter((b) => String(b.title || "").toLowerCase().includes(q)).slice(0, 4),
-      notes: notes.filter((n) => String(n.title || "").toLowerCase().includes(q) || String(n.branch || "").toLowerCase().includes(q)).slice(0, 4),
-      pyqs: pyqs.filter((p) => String(p.title || "").toLowerCase().includes(q) || String(p.subject_code || "").toLowerCase().includes(q)).slice(0, 4),
-      users: users.filter((u) => String(u.name || "").toLowerCase().includes(q) || String(u.email || "").toLowerCase().includes(q)).slice(0, 4),
+      notes: notes
+        .filter(
+          (n) =>
+            String(n.title || "").toLowerCase().includes(q) ||
+            String(n.branch || "").toLowerCase().includes(q)
+        )
+        .slice(0, 4),
+      pyqs: pyqs
+        .filter(
+          (p) =>
+            String(p.title || "").toLowerCase().includes(q) ||
+            String(p.subject_code || "").toLowerCase().includes(q)
+        )
+        .slice(0, 4),
+      users: users
+        .filter(
+          (u) =>
+            String(u.name || "").toLowerCase().includes(q) ||
+            String(u.email || "").toLowerCase().includes(q)
+        )
+        .slice(0, 4),
     };
   }, [globalSearch, books, notes, pyqs, users]);
 
@@ -334,18 +364,24 @@ export default function AdminDashboardPage() {
     const q = bookSearch.trim().toLowerCase();
     if (!q) return books;
     return books.filter(
-      (b) => String(b.title || "").toLowerCase().includes(q) || String(b.category || "").toLowerCase().includes(q)
+      (b) =>
+        String(b.title || "").toLowerCase().includes(q) ||
+        String(b.category || "").toLowerCase().includes(q)
     );
   }, [books, bookSearch]);
 
   const filteredNotes = useMemo(() => {
     const q = noteSearch.trim().toLowerCase();
     return notes.filter((n) => {
-      const branchOk = noteBranchFilter === "all" || String(n.branch || "").toLowerCase() === noteBranchFilter;
+      const branchOk =
+        noteBranchFilter === "all" || String(n.branch || "").toLowerCase() === noteBranchFilter;
       const typeOk =
         noteTypeFilter === "all" ||
         (noteTypeFilter === "premium" ? Boolean(n.is_premium) : !Boolean(n.is_premium));
-      const textOk = !q || String(n.title || "").toLowerCase().includes(q) || String(n.branch || "").toLowerCase().includes(q);
+      const textOk =
+        !q ||
+        String(n.title || "").toLowerCase().includes(q) ||
+        String(n.branch || "").toLowerCase().includes(q);
       return branchOk && typeOk && textOk;
     });
   }, [notes, noteBranchFilter, noteTypeFilter, noteSearch]);
@@ -354,7 +390,8 @@ export default function AdminDashboardPage() {
     const q = pyqSearch.trim().toLowerCase();
     return pyqs.filter((p) => {
       const collegeOk = pyqCollegeFilter === "all" || p.college_id === pyqCollegeFilter;
-      const branchOk = pyqBranchFilter === "all" || String(p.branch || "").toUpperCase() === pyqBranchFilter;
+      const branchOk =
+        pyqBranchFilter === "all" || String(p.branch || "").toUpperCase() === pyqBranchFilter;
       const textOk =
         !q ||
         String(p.title || "").toLowerCase().includes(q) ||
@@ -392,7 +429,7 @@ export default function AdminDashboardPage() {
     });
   }, [notes, pyqs]);
 
-  // ======= CRUD HANDLERS (100% Same Secured APIs) =======
+  // ======= CRUD HANDLERS =======
   const openCreateBook = () => {
     setEditingBook(null);
     setBookTitle("");
@@ -407,7 +444,11 @@ export default function AdminDashboardPage() {
     setEditingBook(book);
     setBookTitle(book.title || "");
     setBookCategory(book.category || BOOK_CATEGORIES[0]);
-    setBookThumbUrl(book.thumbnail_path && !String(book.thumbnail_path).startsWith("data:") ? book.thumbnail_path : "");
+    setBookThumbUrl(
+      book.thumbnail_path && !String(book.thumbnail_path).startsWith("data:")
+        ? book.thumbnail_path
+        : ""
+    );
     setBookThumbFile(null);
     setBookPdfFile(null);
     setShowBookModal(true);
@@ -427,7 +468,10 @@ export default function AdminDashboardPage() {
     formData.append("price", "0");
     formData.append("admin_email", adminEmail);
     if (bookThumbFile) formData.append("thumbnail", bookThumbFile);
-    else if (bookThumbUrl.trim() && (!editingBook || bookThumbUrl.trim() !== editingBook.thumbnail_path)) {
+    else if (
+      bookThumbUrl.trim() &&
+      (!editingBook || bookThumbUrl.trim() !== editingBook.thumbnail_path)
+    ) {
       formData.append("thumbnail_url", bookThumbUrl.trim());
     }
     if (bookPdfFile) formData.append("file", bookPdfFile);
@@ -486,7 +530,11 @@ export default function AdminDashboardPage() {
     setNoteType(note.is_premium ? "premium" : "free");
     setNotePages(String(note.pages ?? 0));
     setNotePrice(String(note.price && note.price > 0 ? note.price : 19));
-    setNoteThumbUrl(note.thumbnail_path && !String(note.thumbnail_path).startsWith("data:") ? note.thumbnail_path : "");
+    setNoteThumbUrl(
+      note.thumbnail_path && !String(note.thumbnail_path).startsWith("data:")
+        ? note.thumbnail_path
+        : ""
+    );
     setNoteThumbFile(null);
     setNotePdfFile(null);
     setShowNoteModal(true);
@@ -507,7 +555,11 @@ export default function AdminDashboardPage() {
       formData.append("note_type", noteType);
     }
     if (noteThumbFile) formData.append("thumbnail", noteThumbFile);
-    else if (editingNote && noteThumbUrl.trim() && noteThumbUrl.trim() !== editingNote.thumbnail_path) {
+    else if (
+      editingNote &&
+      noteThumbUrl.trim() &&
+      noteThumbUrl.trim() !== editingNote.thumbnail_path
+    ) {
       formData.append("thumbnail_url", noteThumbUrl.trim());
     }
     if (notePdfFile) formData.append("file", notePdfFile);
@@ -623,7 +675,9 @@ export default function AdminDashboardPage() {
 
   const handleTogglePremium = async (email: string, currentlyPremium: boolean) => {
     if (!adminToken) return;
-    const actionLabel = currentlyPremium ? "REVOKE Yearly Premium from" : "ACTIVATE Yearly Premium (1 Year) for";
+    const actionLabel = currentlyPremium
+      ? "REVOKE Yearly Premium from"
+      : "ACTIVATE Yearly Premium (1 Year) for";
     if (!confirm(`Are you sure you want to ${actionLabel} ${email}?`)) return;
     setTogglingEmail(email);
     try {
@@ -662,7 +716,10 @@ export default function AdminDashboardPage() {
 
   const handleSaveAdminProfile = (e: React.FormEvent) => {
     e.preventDefault();
-    localStorage.setItem(ADMIN_PROFILE_KEY, JSON.stringify({ name: adminName.trim() || "Admin", avatar: adminAvatar }));
+    localStorage.setItem(
+      ADMIN_PROFILE_KEY,
+      JSON.stringify({ name: adminName.trim() || "Admin", avatar: adminAvatar })
+    );
     setProfileSavedMsg("Admin profile saved! ✅");
     setTimeout(() => setProfileSavedMsg(""), 3000);
   };
@@ -702,7 +759,9 @@ export default function AdminDashboardPage() {
 
           <form onSubmit={handleAdminLogin} className="space-y-4">
             <div>
-              <label className="block text-xs font-extrabold text-gray-700 mb-1.5">Admin Email</label>
+              <label className="block text-xs font-extrabold text-gray-700 mb-1.5">
+                Admin Email
+              </label>
               <input
                 required
                 type="email"
@@ -715,7 +774,9 @@ export default function AdminDashboardPage() {
             </div>
 
             <div>
-              <label className="block text-xs font-extrabold text-gray-700 mb-1.5">Secret Password</label>
+              <label className="block text-xs font-extrabold text-gray-700 mb-1.5">
+                Secret Password
+              </label>
               <div className="relative">
                 <input
                   required
@@ -766,6 +827,7 @@ export default function AdminDashboardPage() {
     { id: "notes", label: "Branch Notes", icon: "📄", badge: notes.length },
     { id: "pyqs", label: "PYQ Papers", icon: "📝", badge: pyqs.length },
     { id: "users", label: "Students & Plans", icon: "👥", badge: users.length },
+    { id: "reviews", label: "Student Reviews", icon: "⭐", badge: reviewsCount },
     { id: "analytics", label: "Analytics", icon: "📊" },
     { id: "settings", label: "Admin Profile", icon: "⚙️" },
   ];
@@ -893,7 +955,9 @@ export default function AdminDashboardPage() {
                 ☰
               </button>
               <div className="relative flex-1">
-                <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm">🔍</span>
+                <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm">
+                  🔍
+                </span>
                 <input
                   ref={searchInputRef}
                   type="text"
@@ -910,46 +974,70 @@ export default function AdminDashboardPage() {
                       globalResults.notes.length === 0 &&
                       globalResults.pyqs.length === 0 &&
                       globalResults.users.length === 0 && (
-                        <p className="text-xs text-slate-400 font-bold text-center py-4">No matching records found.</p>
+                        <p className="text-xs text-slate-400 font-bold text-center py-4">
+                          No matching records found.
+                        </p>
                       )}
                     {globalResults.users.map((u) => (
                       <button
                         key={`u-${u.id}`}
-                        onClick={() => { setUserSearch(u.email); selectTab("users"); }}
+                        onClick={() => {
+                          setUserSearch(u.email);
+                          selectTab("users");
+                        }}
                         className="w-full text-left px-3 py-2 rounded-xl hover:bg-blue-50 flex items-center justify-between text-xs cursor-pointer"
                       >
-                        <span className="font-bold text-slate-800">👤 {u.name} ({u.email})</span>
-                        <span className="text-[10px] font-extrabold text-blue-600">{u.is_premium ? "Premium" : "Free"}</span>
+                        <span className="font-bold text-slate-800">
+                          👤 {u.name} ({u.email})
+                        </span>
+                        <span className="text-[10px] font-extrabold text-blue-600">
+                          {u.is_premium ? "Premium" : "Free"}
+                        </span>
                       </button>
                     ))}
                     {globalResults.notes.map((n) => (
                       <button
                         key={`n-${n.id}`}
-                        onClick={() => { setNoteSearch(n.title); selectTab("notes"); }}
+                        onClick={() => {
+                          setNoteSearch(n.title);
+                          selectTab("notes");
+                        }}
                         className="w-full text-left px-3 py-2 rounded-xl hover:bg-purple-50 flex items-center justify-between text-xs cursor-pointer"
                       >
                         <span className="font-bold text-slate-800">📄 {n.title}</span>
-                        <span className="text-[10px] font-extrabold text-purple-600 uppercase">{n.branch}</span>
+                        <span className="text-[10px] font-extrabold text-purple-600 uppercase">
+                          {n.branch}
+                        </span>
                       </button>
                     ))}
                     {globalResults.books.map((b) => (
                       <button
                         key={`b-${b.id}`}
-                        onClick={() => { setBookSearch(b.title); selectTab("books"); }}
+                        onClick={() => {
+                          setBookSearch(b.title);
+                          selectTab("books");
+                        }}
                         className="w-full text-left px-3 py-2 rounded-xl hover:bg-indigo-50 flex items-center justify-between text-xs cursor-pointer"
                       >
                         <span className="font-bold text-slate-800">📚 {b.title}</span>
-                        <span className="text-[10px] font-extrabold text-indigo-600">{b.category}</span>
+                        <span className="text-[10px] font-extrabold text-indigo-600">
+                          {b.category}
+                        </span>
                       </button>
                     ))}
                     {globalResults.pyqs.map((p) => (
                       <button
                         key={`p-${p.id}`}
-                        onClick={() => { setPyqSearch(p.title); selectTab("pyqs"); }}
+                        onClick={() => {
+                          setPyqSearch(p.title);
+                          selectTab("pyqs");
+                        }}
                         className="w-full text-left px-3 py-2 rounded-xl hover:bg-green-50 flex items-center justify-between text-xs cursor-pointer"
                       >
                         <span className="font-bold text-slate-800">📝 {p.title}</span>
-                        <span className="text-[10px] font-extrabold text-green-600">{p.branch} • {p.semester}</span>
+                        <span className="text-[10px] font-extrabold text-green-600">
+                          {p.branch} • {p.semester}
+                        </span>
                       </button>
                     ))}
                   </div>
@@ -977,7 +1065,9 @@ export default function AdminDashboardPage() {
                     adminName.charAt(0).toUpperCase()
                   )}
                 </div>
-                <span className="hidden sm:inline text-xs font-extrabold text-slate-800">Admin</span>
+                <span className="hidden sm:inline text-xs font-extrabold text-slate-800">
+                  Admin
+                </span>
               </button>
             </div>
           </div>
@@ -1001,8 +1091,12 @@ export default function AdminDashboardPage() {
                 <div className="inline-flex items-center gap-2.5 bg-white px-4 py-2.5 rounded-2xl border border-slate-200/80 shadow-sm self-start sm:self-auto">
                   <span className="text-lg">📅</span>
                   <div>
-                    <p className="text-xs font-extrabold text-slate-800 leading-none">{todayLabel.date}</p>
-                    <p className="text-[11px] font-semibold text-slate-400 mt-0.5">{todayLabel.day}</p>
+                    <p className="text-xs font-extrabold text-slate-800 leading-none">
+                      {todayLabel.date}
+                    </p>
+                    <p className="text-[11px] font-semibold text-slate-400 mt-0.5">
+                      {todayLabel.day}
+                    </p>
                   </div>
                 </div>
               </div>
@@ -1022,7 +1116,8 @@ export default function AdminDashboardPage() {
                     </h3>
                     <p className="text-xs font-bold text-slate-600">Total PDFs Live</p>
                     <p className="text-[11px] font-bold text-blue-700 mt-1">
-                      {overview.total_books} Books • {overview.total_notes} Notes • {overview.total_pyqs} PYQs
+                      {overview.total_books} Books • {overview.total_notes} Notes •{" "}
+                      {overview.total_pyqs} PYQs
                     </p>
                   </div>
                 </div>
@@ -1064,7 +1159,10 @@ export default function AdminDashboardPage() {
                 </div>
 
                 <div
-                  onClick={() => { setUserPlanFilter("premium"); selectTab("users"); }}
+                  onClick={() => {
+                    setUserPlanFilter("premium");
+                    selectTab("users");
+                  }}
                   className="bg-gradient-to-br from-[#FFF8E7] to-[#FEF0CE] p-5 rounded-3xl border border-amber-200/70 shadow-sm hover:shadow-md transition cursor-pointer flex items-center gap-4"
                 >
                   <div className="w-13 h-13 rounded-2xl bg-amber-500/20 text-amber-600 flex items-center justify-center text-2xl shrink-0 p-3">
@@ -1111,21 +1209,32 @@ export default function AdminDashboardPage() {
                       <span className="text-3xl mb-2">📚</span>
                       <div>
                         <h4 className="text-sm font-extrabold text-[#0A1944]">Free Books</h4>
-                        <p className="text-[11px] text-slate-600 mt-1">{books.length} Books uploaded</p>
+                        <p className="text-[11px] text-slate-600 mt-1">
+                          {books.length} Books uploaded
+                        </p>
                       </div>
-                      <span className="mt-3 w-8 h-8 rounded-full bg-blue-600 text-white flex items-center justify-center text-xs font-bold">→</span>
+                      <span className="mt-3 w-8 h-8 rounded-full bg-blue-600 text-white flex items-center justify-center text-xs font-bold">
+                        →
+                      </span>
                     </button>
 
                     <button
-                      onClick={() => { setNoteTypeFilter("premium"); selectTab("notes"); }}
+                      onClick={() => {
+                        setNoteTypeFilter("premium");
+                        selectTab("notes");
+                      }}
                       className="p-4 rounded-2xl bg-[#EDFCF2] hover:bg-[#DDF7E7] border border-green-200/60 text-center transition cursor-pointer flex flex-col items-center justify-between"
                     >
                       <span className="text-3xl mb-2">✒️</span>
                       <div>
                         <h4 className="text-sm font-extrabold text-[#0A1944]">Premium Notes</h4>
-                        <p className="text-[11px] text-slate-600 mt-1">{overview.premium_notes} HD Notes (₹19)</p>
+                        <p className="text-[11px] text-slate-600 mt-1">
+                          {overview.premium_notes} HD Notes (₹19)
+                        </p>
                       </div>
-                      <span className="mt-3 w-8 h-8 rounded-full bg-green-600 text-white flex items-center justify-center text-xs font-bold">→</span>
+                      <span className="mt-3 w-8 h-8 rounded-full bg-green-600 text-white flex items-center justify-center text-xs font-bold">
+                        →
+                      </span>
                     </button>
 
                     <button
@@ -1135,9 +1244,13 @@ export default function AdminDashboardPage() {
                       <span className="text-3xl mb-2">📝</span>
                       <div>
                         <h4 className="text-sm font-extrabold text-[#0A1944]">PYQ Papers</h4>
-                        <p className="text-[11px] text-slate-600 mt-1">{pyqs.length} MP College PYQs</p>
+                        <p className="text-[11px] text-slate-600 mt-1">
+                          {pyqs.length} MP College PYQs
+                        </p>
                       </div>
-                      <span className="mt-3 w-8 h-8 rounded-full bg-purple-600 text-white flex items-center justify-center text-xs font-bold">→</span>
+                      <span className="mt-3 w-8 h-8 rounded-full bg-purple-600 text-white flex items-center justify-center text-xs font-bold">
+                        →
+                      </span>
                     </button>
 
                     <button
@@ -1147,9 +1260,13 @@ export default function AdminDashboardPage() {
                       <span className="text-3xl mb-2">🗂️</span>
                       <div>
                         <h4 className="text-sm font-extrabold text-[#0A1944]">Branches</h4>
-                        <p className="text-[11px] text-slate-600 mt-1">{BRANCHES.length} Engg. Branches</p>
+                        <p className="text-[11px] text-slate-600 mt-1">
+                          {BRANCHES.length} Engg. Branches
+                        </p>
                       </div>
-                      <span className="mt-3 w-8 h-8 rounded-full bg-amber-500 text-white flex items-center justify-center text-xs font-bold">→</span>
+                      <span className="mt-3 w-8 h-8 rounded-full bg-amber-500 text-white flex items-center justify-center text-xs font-bold">
+                        →
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -1159,15 +1276,34 @@ export default function AdminDashboardPage() {
                   <h3 className="text-base sm:text-lg font-extrabold text-[#0A1944] flex items-center gap-2 mb-1">
                     <span>⚡</span> Quick Actions
                   </h3>
-                  <p className="text-xs text-slate-500 font-medium mb-4">Manage your platform quickly</p>
+                  <p className="text-xs text-slate-500 font-medium mb-4">
+                    Manage your platform quickly
+                  </p>
 
                   <div className="space-y-2.5">
                     {[
-                      { icon: "📤", label: "Upload Branch Note (Free / ₹19)", action: () => openCreateNote("premium") },
+                      {
+                        icon: "📤",
+                        label: "Upload Branch Note (Free / ₹19)",
+                        action: () => openCreateNote("premium"),
+                      },
                       { icon: "📚", label: "Upload Free Book", action: openCreateBook },
                       { icon: "📝", label: "Upload Free PYQ Paper", action: openCreatePyq },
-                      { icon: "👥", label: "Manage Students & Premium", action: () => selectTab("users") },
-                      { icon: "📊", label: "View Live Analytics", action: () => selectTab("analytics") },
+                      {
+                        icon: "👥",
+                        label: "Manage Students & Premium",
+                        action: () => selectTab("users"),
+                      },
+                      {
+                        icon: "⭐",
+                        label: "View Student Reviews & Ratings",
+                        action: () => selectTab("reviews"),
+                      },
+                      {
+                        icon: "📊",
+                        label: "View Live Analytics",
+                        action: () => selectTab("analytics"),
+                      },
                     ].map((qa, idx) => (
                       <button
                         key={idx}
@@ -1204,10 +1340,14 @@ export default function AdminDashboardPage() {
                     {recentActivities.map((act, i) => (
                       <div key={i} className="py-3 flex items-center justify-between gap-3">
                         <div className="flex items-center gap-3 min-w-0">
-                          <span className={`w-9 h-9 rounded-full flex items-center justify-center text-sm shrink-0 ${act.bg}`}>
+                          <span
+                            className={`w-9 h-9 rounded-full flex items-center justify-center text-sm shrink-0 ${act.bg}`}
+                          >
                             {act.icon}
                           </span>
-                          <p className="text-xs sm:text-sm font-bold text-slate-800 truncate">{act.text}</p>
+                          <p className="text-xs sm:text-sm font-bold text-slate-800 truncate">
+                            {act.text}
+                          </p>
                         </div>
                         <span className="text-[10px] font-extrabold bg-slate-100 text-slate-600 px-2.5 py-1 rounded-full shrink-0">
                           {act.tag}
@@ -1216,7 +1356,9 @@ export default function AdminDashboardPage() {
                     ))}
                   </div>
                 ) : (
-                  <p className="text-xs font-bold text-slate-400 py-6 text-center">No activity recorded yet.</p>
+                  <p className="text-xs font-bold text-slate-400 py-6 text-center">
+                    No activity recorded yet.
+                  </p>
                 )}
               </div>
             </>
@@ -1227,8 +1369,12 @@ export default function AdminDashboardPage() {
             <div className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/80 shadow-sm space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-xl font-extrabold text-[#0A1944]">📚 Free Books Library ({books.length})</h2>
-                  <p className="text-xs text-slate-500">Permanent cover thumbnails database mein save hoti hain.</p>
+                  <h2 className="text-xl font-extrabold text-[#0A1944]">
+                    📚 Free Books Library ({books.length})
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Permanent cover thumbnails database mein save hoti hain.
+                  </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <input
@@ -1264,23 +1410,45 @@ export default function AdminDashboardPage() {
                         <td className="py-2.5 px-2">
                           <div className="w-10 h-14 rounded-lg overflow-hidden bg-slate-100 border border-slate-200">
                             {book.thumbnail_path ? (
-                              <img src={book.thumbnail_path} alt={book.title} className="w-full h-full object-cover" />
+                              <img
+                                src={book.thumbnail_path}
+                                alt={book.title}
+                                className="w-full h-full object-cover"
+                              />
                             ) : null}
                           </div>
                         </td>
                         <td className="py-2.5 px-2 font-extrabold text-slate-900">{book.title}</td>
                         <td className="py-2.5 px-2">
-                          <span className="bg-blue-50 text-blue-700 font-bold px-2.5 py-1 rounded-full text-[10px]">{book.category}</span>
+                          <span className="bg-blue-50 text-blue-700 font-bold px-2.5 py-1 rounded-full text-[10px]">
+                            {book.category}
+                          </span>
                         </td>
-                        <td className="py-2.5 px-2 text-slate-500 font-semibold">{book.file_size || "PDF"}</td>
+                        <td className="py-2.5 px-2 text-slate-500 font-semibold">
+                          {book.file_size || "PDF"}
+                        </td>
                         <td className="py-2.5 px-2 text-right space-x-1.5 whitespace-nowrap">
-                          <button onClick={() => openEditBook(book)} className="text-blue-700 bg-blue-50 hover:bg-blue-600 hover:text-white font-bold px-2.5 py-1.5 rounded-lg transition cursor-pointer">✏️ Edit</button>
-                          <button onClick={() => handleDeleteBook(book.id)} className="text-red-600 bg-red-50 hover:bg-red-600 hover:text-white font-bold px-2.5 py-1.5 rounded-lg transition cursor-pointer">🗑️ Delete</button>
+                          <button
+                            onClick={() => openEditBook(book)}
+                            className="text-blue-700 bg-blue-50 hover:bg-blue-600 hover:text-white font-bold px-2.5 py-1.5 rounded-lg transition cursor-pointer"
+                          >
+                            ✏️ Edit
+                          </button>
+                          <button
+                            onClick={() => handleDeleteBook(book.id)}
+                            className="text-red-600 bg-red-50 hover:bg-red-600 hover:text-white font-bold px-2.5 py-1.5 rounded-lg transition cursor-pointer"
+                          >
+                            🗑️ Delete
+                          </button>
                         </td>
                       </tr>
                     ))}
                     {filteredBooks.length === 0 && (
-                      <tr><td colSpan={5} className="py-10 text-center text-slate-400 font-bold">No books found.</td></tr>
+                      <tr>
+                        <td colSpan={5} className="py-10 text-center text-slate-400 font-bold">
+                          No books found.
+                        </td>
+                      </tr>
                     )}
                   </tbody>
                 </table>
@@ -1293,8 +1461,12 @@ export default function AdminDashboardPage() {
             <div className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/80 shadow-sm space-y-4">
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-xl font-extrabold text-[#0A1944]">📄 Branch Notes ({notes.length})</h2>
-                  <p className="text-xs text-slate-500">Free Short Notes + ₹19 Private HD Detailed Notes</p>
+                  <h2 className="text-xl font-extrabold text-[#0A1944]">
+                    📄 Branch Notes ({notes.length})
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Free Short Notes + ₹19 Private HD Detailed Notes
+                  </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <input
@@ -1304,11 +1476,23 @@ export default function AdminDashboardPage() {
                     placeholder="🔍 Search notes..."
                     className="bg-[#F3F6FD] border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-semibold outline-none focus:border-blue-500"
                   />
-                  <select value={noteBranchFilter} onChange={(e) => setNoteBranchFilter(e.target.value)} className="bg-[#F3F6FD] border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold outline-none">
+                  <select
+                    value={noteBranchFilter}
+                    onChange={(e) => setNoteBranchFilter(e.target.value)}
+                    className="bg-[#F3F6FD] border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold outline-none"
+                  >
                     <option value="all">All Branches</option>
-                    {BRANCHES.map((b) => <option key={b.slug} value={b.slug}>{b.label}</option>)}
+                    {BRANCHES.map((b) => (
+                      <option key={b.slug} value={b.slug}>
+                        {b.label}
+                      </option>
+                    ))}
                   </select>
-                  <select value={noteTypeFilter} onChange={(e) => setNoteTypeFilter(e.target.value)} className="bg-[#F3F6FD] border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold outline-none">
+                  <select
+                    value={noteTypeFilter}
+                    onChange={(e) => setNoteTypeFilter(e.target.value)}
+                    className="bg-[#F3F6FD] border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold outline-none"
+                  >
                     <option value="all">Free + Premium</option>
                     <option value="free">Free Only</option>
                     <option value="premium">Premium (₹19)</option>
@@ -1337,23 +1521,46 @@ export default function AdminDashboardPage() {
                     {filteredNotes.map((note) => (
                       <tr key={note.id} className="hover:bg-slate-50">
                         <td className="py-3 px-2 font-extrabold text-slate-900">{note.title}</td>
-                        <td className="py-3 px-2 uppercase font-bold text-slate-700">{note.branch}</td>
+                        <td className="py-3 px-2 uppercase font-bold text-slate-700">
+                          {note.branch}
+                        </td>
                         <td className="py-3 px-2">
                           {note.is_premium ? (
-                            <span className="bg-purple-100 text-purple-700 font-extrabold px-2.5 py-1 rounded-full text-[10px]">Premium • ₹{note.price || 19}</span>
+                            <span className="bg-purple-100 text-purple-700 font-extrabold px-2.5 py-1 rounded-full text-[10px]">
+                              Premium • ₹{note.price || 19}
+                            </span>
                           ) : (
-                            <span className="bg-green-100 text-green-700 font-extrabold px-2.5 py-1 rounded-full text-[10px]">FREE</span>
+                            <span className="bg-green-100 text-green-700 font-extrabold px-2.5 py-1 rounded-full text-[10px]">
+                              FREE
+                            </span>
                           )}
                         </td>
-                        <td className="py-3 px-2 text-slate-500 font-semibold">{note.pages ? `${note.pages}p • ` : ""}{note.file_size || "PDF"}</td>
+                        <td className="py-3 px-2 text-slate-500 font-semibold">
+                          {note.pages ? `${note.pages}p • ` : ""}
+                          {note.file_size || "PDF"}
+                        </td>
                         <td className="py-3 px-2 text-right space-x-1.5 whitespace-nowrap">
-                          <button onClick={() => openEditNote(note)} className="text-blue-700 bg-blue-50 hover:bg-blue-600 hover:text-white font-bold px-2.5 py-1.5 rounded-lg transition cursor-pointer">✏️ Edit</button>
-                          <button onClick={() => handleDeleteNote(note.id)} className="text-red-600 bg-red-50 hover:bg-red-600 hover:text-white font-bold px-2.5 py-1.5 rounded-lg transition cursor-pointer">🗑️ Delete</button>
+                          <button
+                            onClick={() => openEditNote(note)}
+                            className="text-blue-700 bg-blue-50 hover:bg-blue-600 hover:text-white font-bold px-2.5 py-1.5 rounded-lg transition cursor-pointer"
+                          >
+                            ✏️ Edit
+                          </button>
+                          <button
+                            onClick={() => handleDeleteNote(note.id)}
+                            className="text-red-600 bg-red-50 hover:bg-red-600 hover:text-white font-bold px-2.5 py-1.5 rounded-lg transition cursor-pointer"
+                          >
+                            🗑️ Delete
+                          </button>
                         </td>
                       </tr>
                     ))}
                     {filteredNotes.length === 0 && (
-                      <tr><td colSpan={5} className="py-10 text-center text-slate-400 font-bold">No notes found for selected filter.</td></tr>
+                      <tr>
+                        <td colSpan={5} className="py-10 text-center text-slate-400 font-bold">
+                          No notes found for selected filter.
+                        </td>
+                      </tr>
                     )}
                   </tbody>
                 </table>
@@ -1366,8 +1573,12 @@ export default function AdminDashboardPage() {
             <div className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/80 shadow-sm space-y-4">
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-xl font-extrabold text-[#0A1944]">📝 PYQ Papers ({pyqs.length})</h2>
-                  <p className="text-xs text-slate-500">MP Colleges (RGPV, UIT, SOIT, MANIT, etc.) — 100% Free</p>
+                  <h2 className="text-xl font-extrabold text-[#0A1944]">
+                    📝 PYQ Papers ({pyqs.length})
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    MP Colleges (RGPV, UIT, SOIT, MANIT, etc.) — 100% Free
+                  </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <input
@@ -1377,13 +1588,29 @@ export default function AdminDashboardPage() {
                     placeholder="🔍 Search PYQ..."
                     className="bg-[#F3F6FD] border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-semibold outline-none focus:border-blue-500"
                   />
-                  <select value={pyqCollegeFilter} onChange={(e) => setPyqCollegeFilter(e.target.value)} className="bg-[#F3F6FD] border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold outline-none">
+                  <select
+                    value={pyqCollegeFilter}
+                    onChange={(e) => setPyqCollegeFilter(e.target.value)}
+                    className="bg-[#F3F6FD] border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold outline-none"
+                  >
                     <option value="all">All MP Colleges</option>
-                    {MP_COLLEGES.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    {MP_COLLEGES.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
                   </select>
-                  <select value={pyqBranchFilter} onChange={(e) => setPyqBranchFilter(e.target.value)} className="bg-[#F3F6FD] border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold outline-none">
+                  <select
+                    value={pyqBranchFilter}
+                    onChange={(e) => setPyqBranchFilter(e.target.value)}
+                    className="bg-[#F3F6FD] border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold outline-none"
+                  >
                     <option value="all">All Branches</option>
-                    {BRANCHES.map((b) => <option key={b.label} value={b.label}>{b.label}</option>)}
+                    {BRANCHES.map((b) => (
+                      <option key={b.label} value={b.label}>
+                        {b.label}
+                      </option>
+                    ))}
                   </select>
                   <button
                     onClick={openCreatePyq}
@@ -1409,21 +1636,39 @@ export default function AdminDashboardPage() {
                     {filteredPyqs.map((pyq) => (
                       <tr key={pyq.id} className="hover:bg-slate-50">
                         <td className="py-3 px-2 font-extrabold text-slate-900">{pyq.title}</td>
-                        <td className="py-3 px-2 font-semibold text-slate-700">{collegeNameById(pyq.college_id)}</td>
+                        <td className="py-3 px-2 font-semibold text-slate-700">
+                          {collegeNameById(pyq.college_id)}
+                        </td>
                         <td className="py-3 px-2">
                           <span className="bg-purple-50 text-purple-700 font-bold px-2 py-0.5 rounded-full text-[10px]">
                             {pyq.branch} • {pyq.semester}
                           </span>
                         </td>
-                        <td className="py-3 px-2 text-slate-500 font-semibold">{[pyq.subject_code, pyq.exam_year].filter(Boolean).join(" • ") || "-"}</td>
+                        <td className="py-3 px-2 text-slate-500 font-semibold">
+                          {[pyq.subject_code, pyq.exam_year].filter(Boolean).join(" • ") || "-"}
+                        </td>
                         <td className="py-3 px-2 text-right space-x-1.5 whitespace-nowrap">
-                          <button onClick={() => openEditPyq(pyq)} className="text-blue-700 bg-blue-50 hover:bg-blue-600 hover:text-white font-bold px-2.5 py-1.5 rounded-lg transition cursor-pointer">✏️ Edit</button>
-                          <button onClick={() => handleDeletePyq(pyq.id)} className="text-red-600 bg-red-50 hover:bg-red-600 hover:text-white font-bold px-2.5 py-1.5 rounded-lg transition cursor-pointer">🗑️ Delete</button>
+                          <button
+                            onClick={() => openEditPyq(pyq)}
+                            className="text-blue-700 bg-blue-50 hover:bg-blue-600 hover:text-white font-bold px-2.5 py-1.5 rounded-lg transition cursor-pointer"
+                          >
+                            ✏️ Edit
+                          </button>
+                          <button
+                            onClick={() => handleDeletePyq(pyq.id)}
+                            className="text-red-600 bg-red-50 hover:bg-red-600 hover:text-white font-bold px-2.5 py-1.5 rounded-lg transition cursor-pointer"
+                          >
+                            🗑️ Delete
+                          </button>
                         </td>
                       </tr>
                     ))}
                     {filteredPyqs.length === 0 && (
-                      <tr><td colSpan={5} className="py-10 text-center text-slate-400 font-bold">No PYQs uploaded yet for this filter.</td></tr>
+                      <tr>
+                        <td colSpan={5} className="py-10 text-center text-slate-400 font-bold">
+                          No PYQs uploaded yet for this filter.
+                        </td>
+                      </tr>
                     )}
                   </tbody>
                 </table>
@@ -1436,7 +1681,9 @@ export default function AdminDashboardPage() {
             <div className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/80 shadow-sm space-y-4">
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-xl font-extrabold text-[#0A1944]">👥 Students & Subscriptions ({users.length})</h2>
+                  <h2 className="text-xl font-extrabold text-[#0A1944]">
+                    👥 Students &amp; Subscriptions ({users.length})
+                  </h2>
                   <p className="text-xs text-slate-500">
                     👑 {overview.premium_users} Yearly Premium • 🆓 {freeUsersCount} Free Users
                   </p>
@@ -1455,7 +1702,9 @@ export default function AdminDashboardPage() {
                         key={f}
                         onClick={() => setUserPlanFilter(f)}
                         className={`px-3 py-1 rounded-lg text-xs font-extrabold capitalize transition cursor-pointer ${
-                          userPlanFilter === f ? "bg-[#0A1944] text-white" : "text-slate-600 hover:text-slate-900"
+                          userPlanFilter === f
+                            ? "bg-[#0A1944] text-white"
+                            : "text-slate-600 hover:text-slate-900"
                         }`}
                       >
                         {f}
@@ -1486,7 +1735,9 @@ export default function AdminDashboardPage() {
                         <td className="py-3 px-2">
                           <span
                             className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold ${
-                              u.is_premium ? "bg-amber-100 text-amber-800" : "bg-slate-100 text-slate-600"
+                              u.is_premium
+                                ? "bg-amber-100 text-amber-800"
+                                : "bg-slate-100 text-slate-600"
                             }`}
                           >
                             {u.is_premium ? `👑 ${u.plan}` : "Free User"}
@@ -1498,7 +1749,10 @@ export default function AdminDashboardPage() {
                         <td className="py-3 px-2 font-extrabold text-slate-800">{u.downloads}</td>
                         <td className="py-3 px-2 text-slate-600">
                           {u.unlocked_notes?.length > 0 ? (
-                            <span title={u.unlocked_notes.join(", ")} className="font-bold text-green-700">
+                            <span
+                              title={u.unlocked_notes.join(", ")}
+                              className="font-bold text-green-700"
+                            >
                               {u.unlocked_notes.length} PDF(s)
                             </span>
                           ) : (
@@ -1515,13 +1769,21 @@ export default function AdminDashboardPage() {
                                 : "bg-[#1A65F1] text-white hover:bg-blue-700 shadow-sm"
                             }`}
                           >
-                            {togglingEmail === u.email ? "Updating..." : u.is_premium ? "Revoke Premium" : "Activate Yearly"}
+                            {togglingEmail === u.email
+                              ? "Updating..."
+                              : u.is_premium
+                              ? "Revoke Premium"
+                              : "Activate Yearly"}
                           </button>
                         </td>
                       </tr>
                     ))}
                     {filteredUsers.length === 0 && (
-                      <tr><td colSpan={5} className="py-10 text-center text-slate-400 font-bold">No students found.</td></tr>
+                      <tr>
+                        <td colSpan={5} className="py-10 text-center text-slate-400 font-bold">
+                          No students found.
+                        </td>
+                      </tr>
                     )}
                   </tbody>
                 </table>
@@ -1529,114 +1791,217 @@ export default function AdminDashboardPage() {
             </div>
           )}
 
-            {/* ================= 6. LIVE ANALYTICS TAB ================= */}
-                    {activeTab === "analytics" && adminToken && (
-                    <AdminAnalyticsView
-                        adminToken={adminToken}
-                        totalUsers={overview.total_users}
-                        premiumUsers={overview.premium_users}
-                        branchStats={branchStats}
+          {/* ================= 5.5 STUDENT REVIEWS & RATINGS ================= */}
+          {activeTab === "reviews" && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-xl font-extrabold text-[#0A1944]">
+                    ⭐ Student Reviews &amp; Ratings ({reviewsCount})
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Live PostgreSQL ratings across Books, Handwritten Notes &amp; Website UI
+                  </p>
+                </div>
+              </div>
+              <AdminReviewsPanel adminEmail={adminEmail} />
+            </div>
+          )}
+
+          {/* ================= 6. LIVE ANALYTICS TAB ================= */}
+          {activeTab === "analytics" && adminToken && (
+            <AdminAnalyticsView
+              adminToken={adminToken}
+              totalUsers={overview.total_users}
+              premiumUsers={overview.premium_users}
+              branchStats={branchStats}
+            />
+          )}
+
+          {/* ================= 7. ADMIN PROFILE & SECURITY SETTINGS ================= */}
+          {activeTab === "settings" && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+              <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-sm">
+                <h2 className="text-lg font-extrabold text-[#0A1944] mb-1">⚙️ Admin Profile</h2>
+                <p className="text-xs text-slate-500 mb-5">
+                  Apna Admin Panel display name aur avatar photo update karein.
+                </p>
+
+                <form onSubmit={handleSaveAdminProfile} className="space-y-4">
+                  <div className="flex items-center gap-4">
+                    <div className="w-16 h-16 rounded-2xl bg-[#0A1944] text-white flex items-center justify-center text-2xl font-extrabold overflow-hidden shrink-0">
+                      {adminAvatar ? (
+                        <img
+                          src={adminAvatar}
+                          alt="Admin"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        adminName.charAt(0).toUpperCase()
+                      )}
+                    </div>
+                    <label className="bg-[#F3F6FD] hover:bg-blue-50 border border-slate-200 px-4 py-2 rounded-xl text-xs font-extrabold text-blue-700 cursor-pointer">
+                      📷 Change Photo
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={handleAvatarChange}
+                      />
+                    </label>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Display Name
+                    </label>
+                    <input
+                      value={adminName}
+                      onChange={(e) => setAdminName(e.target.value)}
+                      className="w-full border border-slate-200 rounded-xl p-2.5 text-sm font-bold outline-none focus:border-blue-500"
                     />
-                    )}
+                  </div>
 
-            {/* ================= 7. ADMIN PROFILE & SECURITY SETTINGS ================= */}
-            {activeTab === "settings" && (
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-sm">
-                    <h2 className="text-lg font-extrabold text-[#0A1944] mb-1">⚙️ Admin Profile</h2>
-                    <p className="text-xs text-slate-500 mb-5">Apna Admin Panel display name aur avatar photo update karein.</p>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Verified Admin Email
+                    </label>
+                    <input
+                      disabled
+                      value={adminEmail}
+                      className="w-full bg-slate-100 border border-slate-200 rounded-xl p-2.5 text-sm font-semibold text-slate-500"
+                    />
+                  </div>
 
-                    <form onSubmit={handleSaveAdminProfile} className="space-y-4">
-                    <div className="flex items-center gap-4">
-                        <div className="w-16 h-16 rounded-2xl bg-[#0A1944] text-white flex items-center justify-center text-2xl font-extrabold overflow-hidden shrink-0">
-                        {adminAvatar ? (
-                            <img src={adminAvatar} alt="Admin" className="w-full h-full object-cover" />
-                        ) : (
-                            adminName.charAt(0).toUpperCase()
-                        )}
-                        </div>
-                        <label className="bg-[#F3F6FD] hover:bg-blue-50 border border-slate-200 px-4 py-2 rounded-xl text-xs font-extrabold text-blue-700 cursor-pointer">
-                        📷 Change Photo
-                        <input type="file" accept="image/*" className="hidden" onChange={handleAvatarChange} />
-                        </label>
-                    </div>
+                  {profileSavedMsg && (
+                    <p className="text-xs font-extrabold text-green-600">{profileSavedMsg}</p>
+                  )}
 
-                    <div>
-                        <label className="block text-xs font-bold text-slate-700 mb-1">Display Name</label>
-                        <input
-                        value={adminName}
-                        onChange={(e) => setAdminName(e.target.value)}
-                        className="w-full border border-slate-200 rounded-xl p-2.5 text-sm font-bold outline-none focus:border-blue-500"
-                        />
-                    </div>
+                  <button className="bg-[#1A65F1] hover:bg-blue-700 text-white text-xs font-extrabold px-5 py-2.5 rounded-xl shadow-sm cursor-pointer">
+                    Save Profile
+                  </button>
+                </form>
+              </div>
 
-                    <div>
-                        <label className="block text-xs font-bold text-slate-700 mb-1">Verified Admin Email</label>
-                        <input
-                        disabled
-                        value={adminEmail}
-                        className="w-full bg-slate-100 border border-slate-200 rounded-xl p-2.5 text-sm font-semibold text-slate-500"
-                        />
-                    </div>
-
-                    {profileSavedMsg && <p className="text-xs font-extrabold text-green-600">{profileSavedMsg}</p>}
-
-                    <button className="bg-[#1A65F1] hover:bg-blue-700 text-white text-xs font-extrabold px-5 py-2.5 rounded-xl shadow-sm cursor-pointer">
-                        Save Profile
-                    </button>
-                    </form>
+              <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-sm space-y-3">
+                <h2 className="text-lg font-extrabold text-[#0A1944]">🛡️ Security Status</h2>
+                <p className="text-xs text-slate-500">
+                  Tumhara Admin Console enterprise-grade protection par chal raha hai:
+                </p>
+                <div className="space-y-2.5 pt-2 text-xs font-bold text-slate-700">
+                  <div className="p-3 rounded-xl bg-green-50 border border-green-200 text-green-800">
+                    ✅ Dedicated Password Auth (Student login se 100% alag)
+                  </div>
+                  <div className="p-3 rounded-xl bg-green-50 border border-green-200 text-green-800">
+                    ✅ Brute-Force Rate Limiting (5 failed attempts = 15 min lock)
+                  </div>
+                  <div className="p-3 rounded-xl bg-green-50 border border-green-200 text-green-800">
+                    ✅ Signed HMAC-SHA256 Admin Token (7-day expiry)
+                  </div>
+                  <div className="p-3 rounded-xl bg-green-50 border border-green-200 text-green-800">
+                    ✅ PDF Magic-Header Verification &amp; Private Premium Folder
+                  </div>
                 </div>
-
-                <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-sm space-y-3">
-                    <h2 className="text-lg font-extrabold text-[#0A1944]">🛡️ Security Status</h2>
-                    <p className="text-xs text-slate-500">Tumhara Admin Console enterprise-grade protection par chal raha hai:</p>
-                    <div className="space-y-2.5 pt-2 text-xs font-bold text-slate-700">
-                    <div className="p-3 rounded-xl bg-green-50 border border-green-200 text-green-800">✅ Dedicated Password Auth (Student login se 100% alag)</div>
-                    <div className="p-3 rounded-xl bg-green-50 border border-green-200 text-green-800">✅ Brute-Force Rate Limiting (5 failed attempts = 15 min lock)</div>
-                    <div className="p-3 rounded-xl bg-green-50 border border-green-200 text-green-800">✅ Signed HMAC-SHA256 Admin Token (7-day expiry)</div>
-                    <div className="p-3 rounded-xl bg-green-50 border border-green-200 text-green-800">✅ PDF Magic-Header Verification & Private Premium Folder</div>
-                    </div>
-                </div>
-                </div>
-            )}
+              </div>
+            </div>
+          )}
         </main>
       </div>
 
       {/* ================= BOOK MODAL ================= */}
       {showBookModal && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4" onClick={() => setShowBookModal(false)}>
-          <div className="bg-white p-6 rounded-3xl shadow-2xl max-w-md w-full relative max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-            <button onClick={() => setShowBookModal(false)} className="absolute top-4 right-4 text-gray-400 hover:text-gray-900 font-bold text-xl">✕</button>
-            <h2 className="text-xl font-extrabold mb-4">{editingBook ? "✏️ Edit Book" : "📚 Upload Free Book"}</h2>
+        <div
+          className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          onClick={() => setShowBookModal(false)}
+        >
+          <div
+            className="bg-white p-6 rounded-3xl shadow-2xl max-w-md w-full relative max-h-[90vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              onClick={() => setShowBookModal(false)}
+              className="absolute top-4 right-4 text-gray-400 hover:text-gray-900 font-bold text-xl"
+            >
+              ✕
+            </button>
+            <h2 className="text-xl font-extrabold mb-4">
+              {editingBook ? "✏️ Edit Book" : "📚 Upload Free Book"}
+            </h2>
             <form onSubmit={handleSaveBook} className="space-y-3.5">
               <div>
                 <label className="block text-xs font-bold text-gray-700 mb-1">Book Title</label>
-                <input required value={bookTitle} onChange={(e) => setBookTitle(e.target.value)} className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-semibold outline-none focus:border-blue-500" />
+                <input
+                  required
+                  value={bookTitle}
+                  onChange={(e) => setBookTitle(e.target.value)}
+                  className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-semibold outline-none focus:border-blue-500"
+                />
               </div>
               <div>
                 <label className="block text-xs font-bold text-gray-700 mb-1">Category</label>
-                <select value={bookCategory} onChange={(e) => setBookCategory(e.target.value)} className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-bold bg-white">
-                  {BOOK_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+                <select
+                  value={bookCategory}
+                  onChange={(e) => setBookCategory(e.target.value)}
+                  className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-bold bg-white"
+                >
+                  {BOOK_CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Cover Image URL (Optional)</label>
-                <input type="url" value={bookThumbUrl} onChange={(e) => setBookThumbUrl(e.target.value)} placeholder="https://..." className="w-full border border-gray-200 rounded-xl p-2.5 text-xs font-semibold outline-none focus:border-blue-500" />
+                <label className="block text-xs font-bold text-gray-700 mb-1">
+                  Cover Image URL (Optional)
+                </label>
+                <input
+                  type="url"
+                  value={bookThumbUrl}
+                  onChange={(e) => setBookThumbUrl(e.target.value)}
+                  placeholder="https://..."
+                  className="w-full border border-gray-200 rounded-xl p-2.5 text-xs font-semibold outline-none focus:border-blue-500"
+                />
               </div>
               <div className="flex gap-3">
                 <label className="flex-1 border-2 border-dashed border-gray-300 rounded-xl p-3.5 text-center cursor-pointer hover:bg-gray-50">
-                  <input type="file" accept="image/*" className="hidden" onChange={(e) => setBookThumbFile(e.target.files?.[0] || null)} />
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => setBookThumbFile(e.target.files?.[0] || null)}
+                  />
                   <span className="text-xl block">🖼️</span>
-                  <span className="text-[10px] font-bold text-blue-600 line-clamp-1">{bookThumbFile ? bookThumbFile.name : "Cover Photo"}</span>
+                  <span className="text-[10px] font-bold text-blue-600 line-clamp-1">
+                    {bookThumbFile ? bookThumbFile.name : "Cover Photo"}
+                  </span>
                 </label>
                 <label className="flex-1 border-2 border-dashed border-gray-300 rounded-xl p-3.5 text-center cursor-pointer hover:bg-gray-50">
-                  <input type="file" accept=".pdf,application/pdf" className="hidden" onChange={(e) => setBookPdfFile(e.target.files?.[0] || null)} />
+                  <input
+                    type="file"
+                    accept=".pdf,application/pdf"
+                    className="hidden"
+                    onChange={(e) => setBookPdfFile(e.target.files?.[0] || null)}
+                  />
                   <span className="text-xl block">📄</span>
-                  <span className="text-[10px] font-bold text-red-600 line-clamp-1">{bookPdfFile ? bookPdfFile.name : editingBook ? "Replace PDF (Opt)" : "Book PDF"}</span>
+                  <span className="text-[10px] font-bold text-red-600 line-clamp-1">
+                    {bookPdfFile
+                      ? bookPdfFile.name
+                      : editingBook
+                      ? "Replace PDF (Opt)"
+                      : "Book PDF"}
+                  </span>
                 </label>
               </div>
-              <button disabled={savingBook} className="w-full bg-[#1A65F1] hover:bg-blue-700 text-white font-extrabold p-3 rounded-xl text-sm cursor-pointer">
-                {savingBook ? "Saving..." : editingBook ? "Save Book Changes" : "Upload Free Book"}
+              <button
+                disabled={savingBook}
+                className="w-full bg-[#1A65F1] hover:bg-blue-700 text-white font-extrabold p-3 rounded-xl text-sm cursor-pointer"
+              >
+                {savingBook
+                  ? "Saving..."
+                  : editingBook
+                  ? "Save Book Changes"
+                  : "Upload Free Book"}
               </button>
             </form>
           </div>
@@ -1645,26 +2010,57 @@ export default function AdminDashboardPage() {
 
       {/* ================= BRANCH NOTE MODAL ================= */}
       {showNoteModal && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4" onClick={() => setShowNoteModal(false)}>
-          <div className="bg-white p-6 rounded-3xl shadow-2xl max-w-md w-full relative max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-            <button onClick={() => setShowNoteModal(false)} className="absolute top-4 right-4 text-gray-400 hover:text-gray-900 font-bold text-xl">✕</button>
-            <h2 className="text-xl font-extrabold mb-4">{editingNote ? "✏️ Edit Branch Note" : "📄 Upload Branch Note"}</h2>
+        <div
+          className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          onClick={() => setShowNoteModal(false)}
+        >
+          <div
+            className="bg-white p-6 rounded-3xl shadow-2xl max-w-md w-full relative max-h-[90vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              onClick={() => setShowNoteModal(false)}
+              className="absolute top-4 right-4 text-gray-400 hover:text-gray-900 font-bold text-xl"
+            >
+              ✕
+            </button>
+            <h2 className="text-xl font-extrabold mb-4">
+              {editingNote ? "✏️ Edit Branch Note" : "📄 Upload Branch Note"}
+            </h2>
             <form onSubmit={handleSaveNote} className="space-y-3.5">
               <div>
                 <label className="block text-xs font-bold text-gray-700 mb-1">Note Title</label>
-                <input required value={noteTitle} onChange={(e) => setNoteTitle(e.target.value)} placeholder="e.g. DBMS Full HD Unit 1-5" className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-semibold outline-none focus:border-blue-500" />
+                <input
+                  required
+                  value={noteTitle}
+                  onChange={(e) => setNoteTitle(e.target.value)}
+                  placeholder="e.g. DBMS Full HD Unit 1-5"
+                  className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-semibold outline-none focus:border-blue-500"
+                />
               </div>
               {!editingNote && (
                 <div className="flex gap-3">
                   <div className="flex-1">
                     <label className="block text-xs font-bold text-gray-700 mb-1">Branch</label>
-                    <select value={noteBranch} onChange={(e) => setNoteBranch(e.target.value)} className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-bold bg-white">
-                      {BRANCHES.map((b) => <option key={b.slug} value={b.slug}>{b.label}</option>)}
+                    <select
+                      value={noteBranch}
+                      onChange={(e) => setNoteBranch(e.target.value)}
+                      className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-bold bg-white"
+                    >
+                      {BRANCHES.map((b) => (
+                        <option key={b.slug} value={b.slug}>
+                          {b.label}
+                        </option>
+                      ))}
                     </select>
                   </div>
                   <div className="flex-1">
                     <label className="block text-xs font-bold text-gray-700 mb-1">Type</label>
-                    <select value={noteType} onChange={(e) => setNoteType(e.target.value as "free" | "premium")} className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-bold bg-white">
+                    <select
+                      value={noteType}
+                      onChange={(e) => setNoteType(e.target.value as "free" | "premium")}
+                      className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-bold bg-white"
+                    >
                       <option value="free">Free Short Notes</option>
                       <option value="premium">Premium HD (₹19)</option>
                     </select>
@@ -1673,36 +2069,84 @@ export default function AdminDashboardPage() {
               )}
               <div className="flex gap-3">
                 <div className="flex-1">
-                  <label className="block text-xs font-bold text-gray-700 mb-1">Total Pages</label>
-                  <input type="number" min="0" value={notePages} onChange={(e) => setNotePages(e.target.value)} className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-bold outline-none focus:border-blue-500" />
+                  <label className="block text-xs font-bold text-gray-700 mb-1">
+                    Total Pages
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={notePages}
+                    onChange={(e) => setNotePages(e.target.value)}
+                    className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-bold outline-none focus:border-blue-500"
+                  />
                 </div>
                 {noteType === "premium" && (
                   <div className="flex-1">
                     <label className="block text-xs font-bold text-gray-700 mb-1">Price (₹)</label>
-                    <input required type="number" min="1" value={notePrice} onChange={(e) => setNotePrice(e.target.value)} className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-bold outline-none focus:border-blue-500" />
+                    <input
+                      required
+                      type="number"
+                      min="1"
+                      value={notePrice}
+                      onChange={(e) => setNotePrice(e.target.value)}
+                      className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-bold outline-none focus:border-blue-500"
+                    />
                   </div>
                 )}
               </div>
               {editingNote && (
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 mb-1">Cover Image URL (Optional)</label>
-                  <input type="url" value={noteThumbUrl} onChange={(e) => setNoteThumbUrl(e.target.value)} placeholder="https://..." className="w-full border border-gray-200 rounded-xl p-2.5 text-xs font-semibold outline-none focus:border-blue-500" />
+                  <label className="block text-xs font-bold text-gray-700 mb-1">
+                    Cover Image URL (Optional)
+                  </label>
+                  <input
+                    type="url"
+                    value={noteThumbUrl}
+                    onChange={(e) => setNoteThumbUrl(e.target.value)}
+                    placeholder="https://..."
+                    className="w-full border border-gray-200 rounded-xl p-2.5 text-xs font-semibold outline-none focus:border-blue-500"
+                  />
                 </div>
               )}
               <div className="flex gap-3">
                 <label className="flex-1 border-2 border-dashed border-gray-300 rounded-xl p-3.5 text-center cursor-pointer hover:bg-gray-50">
-                  <input type="file" accept="image/*" className="hidden" onChange={(e) => setNoteThumbFile(e.target.files?.[0] || null)} />
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => setNoteThumbFile(e.target.files?.[0] || null)}
+                  />
                   <span className="text-xl block">🖼️</span>
-                  <span className="text-[10px] font-bold text-blue-600 line-clamp-1">{noteThumbFile ? noteThumbFile.name : "Cover Photo (Opt)"}</span>
+                  <span className="text-[10px] font-bold text-blue-600 line-clamp-1">
+                    {noteThumbFile ? noteThumbFile.name : "Cover Photo (Opt)"}
+                  </span>
                 </label>
                 <label className="flex-1 border-2 border-dashed border-gray-300 rounded-xl p-3.5 text-center cursor-pointer hover:bg-gray-50">
-                  <input type="file" accept=".pdf,application/pdf" className="hidden" onChange={(e) => setNotePdfFile(e.target.files?.[0] || null)} />
+                  <input
+                    type="file"
+                    accept=".pdf,application/pdf"
+                    className="hidden"
+                    onChange={(e) => setNotePdfFile(e.target.files?.[0] || null)}
+                  />
                   <span className="text-xl block">📄</span>
-                  <span className="text-[10px] font-bold text-purple-600 line-clamp-1">{notePdfFile ? notePdfFile.name : editingNote ? "Replace PDF (Opt)" : "Select PDF"}</span>
+                  <span className="text-[10px] font-bold text-purple-600 line-clamp-1">
+                    {notePdfFile
+                      ? notePdfFile.name
+                      : editingNote
+                      ? "Replace PDF (Opt)"
+                      : "Select PDF"}
+                  </span>
                 </label>
               </div>
-              <button disabled={savingNote} className="w-full bg-[#1A65F1] hover:bg-blue-700 text-white font-extrabold p-3 rounded-xl text-sm cursor-pointer">
-                {savingNote ? "Saving..." : editingNote ? "Save Note Changes" : "Upload Branch Note"}
+              <button
+                disabled={savingNote}
+                className="w-full bg-[#1A65F1] hover:bg-blue-700 text-white font-extrabold p-3 rounded-xl text-sm cursor-pointer"
+              >
+                {savingNote
+                  ? "Saving..."
+                  : editingNote
+                  ? "Save Note Changes"
+                  : "Upload Branch Note"}
               </button>
             </form>
           </div>
@@ -1711,54 +2155,131 @@ export default function AdminDashboardPage() {
 
       {/* ================= PYQ MODAL ================= */}
       {showPyqModal && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4" onClick={() => setShowPyqModal(false)}>
-          <div className="bg-white p-6 rounded-3xl shadow-2xl max-w-md w-full relative max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-            <button onClick={() => setShowPyqModal(false)} className="absolute top-4 right-4 text-gray-400 hover:text-gray-900 font-bold text-xl">✕</button>
-            <h2 className="text-xl font-extrabold mb-4">{editingPyq ? "✏️ Edit PYQ Paper" : "📝 Upload Free PYQ"}</h2>
+        <div
+          className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          onClick={() => setShowPyqModal(false)}
+        >
+          <div
+            className="bg-white p-6 rounded-3xl shadow-2xl max-w-md w-full relative max-h-[90vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              onClick={() => setShowPyqModal(false)}
+              className="absolute top-4 right-4 text-gray-400 hover:text-gray-900 font-bold text-xl"
+            >
+              ✕
+            </button>
+            <h2 className="text-xl font-extrabold mb-4">
+              {editingPyq ? "✏️ Edit PYQ Paper" : "📝 Upload Free PYQ"}
+            </h2>
             <form onSubmit={handleSavePyq} className="space-y-3.5">
               <div>
                 <label className="block text-xs font-bold text-gray-700 mb-1">Paper Title</label>
-                <input required value={pyqTitle} onChange={(e) => setPyqTitle(e.target.value)} placeholder="e.g. Data Structures Dec 2024" className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-semibold outline-none focus:border-green-500" />
+                <input
+                  required
+                  value={pyqTitle}
+                  onChange={(e) => setPyqTitle(e.target.value)}
+                  placeholder="e.g. Data Structures Dec 2024"
+                  className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-semibold outline-none focus:border-green-500"
+                />
               </div>
               {!editingPyq && (
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 mb-1">College / University (MP)</label>
-                  <select value={pyqCollege} onChange={(e) => setPyqCollege(e.target.value)} className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-bold bg-white">
-                    {MP_COLLEGES.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  <label className="block text-xs font-bold text-gray-700 mb-1">
+                    College / University (MP)
+                  </label>
+                  <select
+                    value={pyqCollege}
+                    onChange={(e) => setPyqCollege(e.target.value)}
+                    className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-bold bg-white"
+                  >
+                    {MP_COLLEGES.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
                   </select>
                 </div>
               )}
               <div className="flex gap-3">
                 <div className="flex-1">
                   <label className="block text-xs font-bold text-gray-700 mb-1">Branch</label>
-                  <select value={pyqBranch} onChange={(e) => setPyqBranch(e.target.value)} className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-bold bg-white">
-                    {BRANCHES.map((b) => <option key={b.label} value={b.label}>{b.label}</option>)}
+                  <select
+                    value={pyqBranch}
+                    onChange={(e) => setPyqBranch(e.target.value)}
+                    className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-bold bg-white"
+                  >
+                    {BRANCHES.map((b) => (
+                      <option key={b.label} value={b.label}>
+                        {b.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div className="flex-1">
                   <label className="block text-xs font-bold text-gray-700 mb-1">Semester</label>
-                  <select value={pyqSemester} onChange={(e) => setPyqSemester(e.target.value)} className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-bold bg-white">
-                    {SEMESTERS.map((s) => <option key={s} value={s}>{s}</option>)}
+                  <select
+                    value={pyqSemester}
+                    onChange={(e) => setPyqSemester(e.target.value)}
+                    className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-bold bg-white"
+                  >
+                    {SEMESTERS.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>
               <div className="flex gap-3">
                 <div className="flex-1">
-                  <label className="block text-xs font-bold text-gray-700 mb-1">Subject Code (Opt)</label>
-                  <input value={pyqSubjectCode} onChange={(e) => setPyqSubjectCode(e.target.value)} placeholder="CS-303" className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-semibold outline-none" />
+                  <label className="block text-xs font-bold text-gray-700 mb-1">
+                    Subject Code (Opt)
+                  </label>
+                  <input
+                    value={pyqSubjectCode}
+                    onChange={(e) => setPyqSubjectCode(e.target.value)}
+                    placeholder="CS-303"
+                    className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-semibold outline-none"
+                  />
                 </div>
                 <div className="flex-1">
-                  <label className="block text-xs font-bold text-gray-700 mb-1">Exam Year (Opt)</label>
-                  <input value={pyqExamYear} onChange={(e) => setPyqExamYear(e.target.value)} placeholder="Dec 2024" className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-semibold outline-none" />
+                  <label className="block text-xs font-bold text-gray-700 mb-1">
+                    Exam Year (Opt)
+                  </label>
+                  <input
+                    value={pyqExamYear}
+                    onChange={(e) => setPyqExamYear(e.target.value)}
+                    placeholder="Dec 2024"
+                    className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-semibold outline-none"
+                  />
                 </div>
               </div>
               <label className="block border-2 border-dashed border-green-300 rounded-xl p-4 text-center cursor-pointer hover:bg-green-50/40">
-                <input type="file" accept=".pdf,application/pdf" className="hidden" onChange={(e) => setPyqPdfFile(e.target.files?.[0] || null)} />
+                <input
+                  type="file"
+                  accept=".pdf,application/pdf"
+                  className="hidden"
+                  onChange={(e) => setPyqPdfFile(e.target.files?.[0] || null)}
+                />
                 <span className="text-2xl block">📄</span>
-                <span className="text-xs font-bold text-green-700 line-clamp-1">{pyqPdfFile ? pyqPdfFile.name : editingPyq ? "Replace PYQ PDF (Optional)" : "Select PYQ PDF (Required)"}</span>
+                <span className="text-xs font-bold text-green-700 line-clamp-1">
+                  {pyqPdfFile
+                    ? pyqPdfFile.name
+                    : editingPyq
+                    ? "Replace PYQ PDF (Optional)"
+                    : "Select PYQ PDF (Required)"}
+                </span>
               </label>
-              <button disabled={savingPyq} className="w-full bg-green-600 hover:bg-green-700 text-white font-extrabold p-3 rounded-xl text-sm cursor-pointer">
-                {savingPyq ? "Saving..." : editingPyq ? "Save PYQ Changes" : "Upload Free PYQ"}
+              <button
+                disabled={savingPyq}
+                className="w-full bg-green-600 hover:bg-green-700 text-white font-extrabold p-3 rounded-xl text-sm cursor-pointer"
+              >
+                {savingPyq
+                  ? "Saving..."
+                  : editingPyq
+                  ? "Save PYQ Changes"
+                  : "Upload Free PYQ"}
               </button>
             </form>
           </div>
