@@ -10,11 +10,7 @@ import {
   popPendingAction,
   executePdfAction,
 } from "../utils/pendingAction";
-import PremiumMembershipCard from "../components/PremiumMembershipCard";
-import {
-  ReviewModal,
-  
-} from "../components/ReviewFeedbackSystem";
+import { ReviewModal } from "../components/ReviewFeedbackSystem";
 
 const API_BASE = "https://bodhsetu-backend.onrender.com";
 
@@ -114,7 +110,7 @@ export default function DashboardPage() {
     }
   };
 
-const recordBookHistory = (
+  const recordBookHistory = (
     bookId: number,
     title: string,
     fileSize?: string
@@ -184,12 +180,15 @@ const recordBookHistory = (
     }
 
     recordBookHistory(book.id, book.title, book.file_size);
-    const res = executePdfAction({
-      kind: "book",
-      id: book.id,
-      title: book.title,
-      action,
-    }, { skipRecord: true });
+    const res = executePdfAction(
+      {
+        kind: "book",
+        id: book.id,
+        title: book.title,
+        action,
+      },
+      { skipRecord: true }
+    );
 
     if (res.blocked) {
       setResumeBanner({ title: book.title, url: res.url });
@@ -245,7 +244,6 @@ const recordBookHistory = (
       }
     }
 
-    // Open karne se pehle 404 check karo taaki Not Found page na khule
     try {
       const check = await fetch(targetUrl, { method: "HEAD" });
       if (check.status === 404) {
@@ -444,7 +442,7 @@ const recordBookHistory = (
         /^\/notes\/[a-zA-Z0-9/_-]+$/.test(pending.returnPath);
 
       if (isSafeNotesPath && pending.returnPath) {
-        savePendingAction(pending); // Notes page par verify + execute hone ke liye re-save
+        savePendingAction(pending);
         router.push(pending.returnPath);
       }
       return;
@@ -497,7 +495,6 @@ const recordBookHistory = (
   useEffect(() => {
     if (isLoggedIn && userEmail) {
       fetchUserProfile(userEmail);
-      // Sync user's DB review status (prevents duplicate prompts across devices)
       fetch(
         `${API_BASE}/api/reviews/my-status?email=${encodeURIComponent(
           userEmail
@@ -531,7 +528,7 @@ const recordBookHistory = (
     let leftTabOnce = false;
     const armTimer = setTimeout(() => {
       armed = true;
-    }, 15000); // 15 seconds on site before exit popup arms
+    }, 15000);
 
     const triggerOnce = () => {
       if (
@@ -1061,7 +1058,6 @@ const recordBookHistory = (
           onRequireLogin={() => setShowLoginModal(true)}
         />
 
-
         <PricingAndFooter
           onGetPremium={() =>
             handleCheckout("BodhSetu Yearly Premium Plan", 499, "premium")
@@ -1393,7 +1389,7 @@ const recordBookHistory = (
                 isRightSidebarOpen ? "translate-x-0" : "translate-x-full"
               }`}
             >
-              <div className="flex justify-between items-center mb-2 border-b border-gray-100 pb-3">
+              <div className="flex justify-between items-center mb-1 border-b border-gray-100 pb-3">
                 <h2 className="text-xl font-extrabold text-gray-800">
                   My Account
                 </h2>
@@ -1405,7 +1401,7 @@ const recordBookHistory = (
                 </button>
               </div>
 
-              <div className="bg-white rounded-3xl border border-gray-100 shadow-[0_2px_15px_rgba(0,0,0,0.02)] p-5 relative mt-2">
+              <div className="bg-white rounded-3xl border border-gray-100 shadow-[0_2px_15px_rgba(0,0,0,0.02)] p-5 relative">
                 <input
                   type="file"
                   accept="image/*"
@@ -1413,7 +1409,7 @@ const recordBookHistory = (
                   ref={fileInputRef}
                   onChange={handleImageUpload}
                 />
-                <div className="flex items-center gap-4 mb-4 relative mt-2">
+                <div className="flex items-center gap-4 mb-4 relative">
                   <div
                     onClick={() => fileInputRef.current?.click()}
                     className="w-14 h-14 bg-[#7638ff] text-white rounded-full flex items-center justify-center text-3xl font-bold shadow-md cursor-pointer relative group flex-shrink-0"
@@ -1514,59 +1510,33 @@ const recordBookHistory = (
                 </div>
               </div>
 
-              {/* LIVE PREMIUM VIP DASHBOARD / UPGRADE CARD */}
-              <PremiumMembershipCard
-                userEmail={userEmail}
-                subscriptionPlan={subscription.plan}
-                refreshKey={engagementRefreshKey}
-                onUpgradeClick={() =>
-                  handleCheckout("BodhSetu Yearly Premium Plan", 499, "premium")
-                }
-              />
+              {/* CLEAN MY ACCOUNT BUTTON + QUICK ACTIONS */}
+              <div className="bg-white rounded-3xl border border-gray-100 shadow-[0_2px_15px_rgba(0,0,0,0.02)] p-4 flex flex-col gap-3 flex-1 justify-between">
+                <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsRightSidebarOpen(false);
+                      router.push("/profile");
+                    }}
+                    className="w-full bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white rounded-2xl py-3.5 px-4 flex items-center justify-between shadow-md transition-all active:scale-[0.98] cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5 text-sm font-extrabold">
+                      <span className="text-lg">👤</span>
+                      My Account
+                    </span>
+                    <span className="text-xs font-extrabold bg-white/20 px-2.5 py-0.5 rounded-full">
+                      Open →
+                    </span>
+                  </button>
 
-              <div className="bg-white rounded-3xl border border-gray-100 shadow-[0_2px_15px_rgba(0,0,0,0.02)] p-4 flex-1">
-                <div className="flex justify-between items-center mb-4">
-                  <h3 className="font-extrabold text-gray-900 text-sm">
-                    Recent Downloads
-                  </h3>
-                  <span className="text-[10px] font-bold text-purple-600">
-                    Tap to open
-                  </span>
+                  <p className="text-[11px] text-gray-500 font-medium px-1 leading-relaxed">
+                    Profile details, Wishlist, Saved Books, Study History aur
+                    Membership status ek jagah dekhein.
+                  </p>
                 </div>
-                <div className="space-y-2">
-                  {purchasedNotes.length > 0 ? (
-                    purchasedNotes.map((note, index) => (
-                      <div
-                        key={index}
-                        onClick={() => handleOpenRecentDownload(note)}
-                        title="Click to open PDF"
-                        className="flex items-center gap-3 p-1.5 -mx-1.5 rounded-xl cursor-pointer hover:bg-purple-50 transition-colors group"
-                      >
-                        <div className="w-10 h-10 bg-red-50 text-red-500 group-hover:bg-red-100 rounded-xl flex items-center justify-center font-bold text-[10px] flex-shrink-0 transition-colors">
-                          PDF
-                        </div>
-                        <div className="flex-1 overflow-hidden">
-                          <h4 className="text-[12px] font-bold text-gray-900 group-hover:text-purple-700 truncate mb-0.5 transition-colors">
-                            {note.title}
-                          </h4>
-                          <p className="text-[9px] font-medium text-gray-500">
-                            {note.size} • {note.time}
-                          </p>
-                        </div>
-                        <div className="w-6 h-6 bg-green-500 group-hover:bg-purple-600 text-white rounded-full flex items-center justify-center text-[10px] font-bold shadow-sm flex-shrink-0 transition-colors">
-                          ↗
-                        </div>
-                      </div>
-                    ))
-                  ) : (
-                    <div className="text-center py-6">
-                      <p className="text-xs font-bold text-gray-400">
-                        Not any PDF downloaded
-                      </p>
-                    </div>
-                  )}
-                </div>
-                <div className="mt-6 flex flex-col gap-2 border-t border-gray-100 pt-4 pb-2">
+
+                <div className="flex flex-col gap-2 border-t border-gray-100 pt-4 pb-1">
                   <button
                     type="button"
                     onClick={() => {
