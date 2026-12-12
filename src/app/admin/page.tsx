@@ -118,6 +118,8 @@ export default function AdminDashboardPage() {
   const [bookTitle, setBookTitle] = useState("");
   const [bookCategory, setBookCategory] = useState(BOOK_CATEGORIES[0]);
   const [bookThumbUrl, setBookThumbUrl] = useState("");
+  const [bookAuthor, setBookAuthor] = useState("");
+  const [bookDescription, setBookDescription] = useState("");
   const [bookThumbFile, setBookThumbFile] = useState<File | null>(null);
   const [bookPdfFile, setBookPdfFile] = useState<File | null>(null);
   const [savingBook, setSavingBook] = useState(false);
@@ -438,10 +440,14 @@ export default function AdminDashboardPage() {
     setBookThumbFile(null);
     setBookPdfFile(null);
     setShowBookModal(true);
+    setBookAuthor("");
+    setBookDescription("");
   };
 
   const openEditBook = (book: any) => {
     setEditingBook(book);
+    setBookAuthor(book.author || "");
+    setBookDescription(book.description || "");
     setBookTitle(book.title || "");
     setBookCategory(book.category || BOOK_CATEGORIES[0]);
     setBookThumbUrl(
@@ -467,6 +473,8 @@ export default function AdminDashboardPage() {
     formData.append("category", bookCategory);
     formData.append("price", "0");
     formData.append("admin_email", adminEmail);
+    formData.append("author", bookAuthor.trim());
+    formData.append("description", bookDescription.trim());
     if (bookThumbFile) formData.append("thumbnail", bookThumbFile);
     else if (
       bookThumbUrl.trim() &&
@@ -1950,6 +1958,31 @@ export default function AdminDashboardPage() {
                     </option>
                   ))}
                 </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Author Name
+                </label>
+                <input
+                  type="text"
+                  value={bookAuthor}
+                  onChange={(e) => setBookAuthor(e.target.value)}
+                  placeholder="e.g. Divya Prakash Dubey"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Book Description
+                </label>
+                <textarea
+                  rows={4}
+                  value={bookDescription}
+                  onChange={(e) => setBookDescription(e.target.value)}
+                  placeholder="Is book mein kya hai, kiske liye useful hai..."
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
               </div>
               <div>
                 <label className="block text-xs font-bold text-gray-700 mb-1">

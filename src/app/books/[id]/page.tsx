@@ -504,9 +504,9 @@ export default function BookDetailPage() {
 
               <div>
                 <h3 className="text-xs font-extrabold uppercase tracking-wider text-gray-400 mb-1.5">
-                  About This Book
+                  Description
                 </h3>
-                <p className="text-sm text-gray-700 leading-relaxed font-medium">
+                <p className="text-sm text-gray-700 leading-relaxed font-medium whitespace-pre-line">
                   {book.description}
                 </p>
               </div>
