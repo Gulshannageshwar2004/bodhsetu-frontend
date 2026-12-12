@@ -71,14 +71,13 @@ export default function BookDetailPage() {
   const [userEmail, setUserEmail] = useState("");
   const [resumeBanner, setResumeBanner] = useState<{ title: string; url: string } | null>(null);
 
-  // Wishlist, Save, Share & Toast
   const [wishlisted, setWishlisted] = useState(false);
   const [saved, setSaved] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
-  // Book Review Form State
-  const [myRating, setMyRating] = useState(5);
+  // Start at 0 (empty grey stars) — user khud select karega
+  const [myRating, setMyRating] = useState(0);
   const [hoverStar, setHoverStar] = useState(0);
   const [myComment, setMyComment] = useState("");
   const [submittingReview, setSubmittingReview] = useState(false);
@@ -98,28 +97,35 @@ export default function BookDetailPage() {
       return;
     }
 
+    // 1. Primary API (isolated try/catch so CORS/500 never blocks fallback)
     try {
-      // 1. Primary: Dedicated Book Detail + Reviews API
       const res = await fetch(`${API_BASE}/api/books/${bookId}/detail`);
       if (res.ok) {
         const json: BookDetailResponse = await res.json();
-        setData(json);
-        setNotFound(false);
+        if (json?.book) {
+          setData(json);
+          setNotFound(false);
 
-        const { email } = getStudentAuth();
-        if (email && Array.isArray(json.reviews)) {
-          const mine = json.reviews.find(
-            (r) => r.user_email.toLowerCase() === email.toLowerCase()
-          );
-          if (mine) {
-            setMyRating(mine.rating);
-            setMyComment(mine.comment);
+          const { email } = getStudentAuth();
+          if (email && Array.isArray(json.reviews)) {
+            const mine = json.reviews.find(
+              (r) => r.user_email.toLowerCase() === email.toLowerCase()
+            );
+            if (mine) {
+              setMyRating(mine.rating);
+              setMyComment(mine.comment);
+            }
           }
+          setLoading(false);
+          return;
         }
-        return;
       }
+    } catch {
+      // Fall through to /api/books/all
+    }
 
-      // 2. Smart Fallback: Never falsely show "Book Not Found" if book exists in /api/books/all
+    // 2. Guaranteed Fallback via /api/books/all
+    try {
       const allRes = await fetch(`${API_BASE}/api/books/all`);
       if (allRes.ok) {
         const allBooks = await allRes.json();
@@ -160,11 +166,11 @@ export default function BookDetailPage() {
               related_books: related,
             });
             setNotFound(false);
+            setLoading(false);
             return;
           }
         }
       }
-
       setNotFound(true);
     } catch {
       setNotFound(true);
@@ -300,6 +306,10 @@ export default function BookDetailPage() {
       router.push("/?login=1");
       return;
     }
+    if (myRating < 1) {
+      showToast("⭐ Pehle 1 se 5 stars select karein");
+      return;
+    }
     setSubmittingReview(true);
     setReviewMsg(null);
     try {
@@ -322,7 +332,7 @@ export default function BookDetailPage() {
         showToast("⭐ Book review saved!");
         await fetchDetail();
       } else {
-        alert(json.detail || "Backend review API update pending. Please push backend.");
+        alert(json.detail || "Review save nahi hua. Backend deploy check karein.");
       }
     } catch {
       alert("Network error while saving review.");
@@ -361,7 +371,6 @@ export default function BookDetailPage() {
 
   return (
     <div className="min-h-screen bg-[#F4F7FE] text-gray-900 font-sans pb-12">
-      {/* Top Sticky Bar */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-gray-100 px-4 md:px-8 py-3">
         <div className="max-w-5xl mx-auto flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -444,7 +453,7 @@ export default function BookDetailPage() {
                     ⭐{" "}
                     {ratings.total > 0
                       ? `${ratings.average} / 5 (${ratings.total})`
-                      : "Be first to rate"}
+                      : "No ratings yet"}
                   </span>
                 </div>
 
@@ -580,7 +589,7 @@ export default function BookDetailPage() {
                   </button>
                 ))}
                 <span className="text-xs font-extrabold text-indigo-700 ml-1">
-                  {myRating} / 5
+                  {myRating > 0 ? `${myRating} / 5` : "Tap to rate"}
                 </span>
               </div>
 
@@ -598,13 +607,15 @@ export default function BookDetailPage() {
 
               <button
                 type="submit"
-                disabled={submittingReview}
-                className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm transition cursor-pointer"
+                disabled={submittingReview || (loggedIn && myRating < 1)}
+                className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-extrabold shadow-sm transition cursor-pointer"
               >
                 {!loggedIn
                   ? "Login to Submit Review"
                   : submittingReview
                   ? "Saving..."
+                  : myRating < 1
+                  ? "Select Stars to Submit ⭐"
                   : "Submit Book Review ⭐"}
               </button>
             </form>

@@ -96,19 +96,35 @@ interface PublicReviewsResponse {
     onSubmitted?: () => void;
     onSkipAndLogout?: () => void;
     }) {
-    const [booksRating, setBooksRating] = useState(5);
-    const [notesRating, setNotesRating] = useState(5);
-    const [websiteRating, setWebsiteRating] = useState(5);
+    const [booksRating, setBooksRating] = useState(0);
+    const [notesRating, setNotesRating] = useState(0);
+    const [websiteRating, setWebsiteRating] = useState(0);
     const [selectedTags, setSelectedTags] = useState<string[]>([]);
     const [feedback, setFeedback] = useState("");
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [doneMsg, setDoneMsg] = useState<string | null>(null);
 
-    const overallRating = Math.max(
-        1,
-        Math.min(5, Math.round((booksRating + notesRating + websiteRating) / 3))
-    );
-    const exactAverage = ((booksRating + notesRating + websiteRating) / 3).toFixed(1);
+    const ratedValues = [booksRating, notesRating, websiteRating].filter(
+                (v) => v > 0
+                );
+                const overallRating =
+                    ratedValues.length > 0
+                    ? Math.max(
+                        1,
+                        Math.min(
+                            5,
+                            Math.round(
+                            ratedValues.reduce((a, b) => a + b, 0) / ratedValues.length
+                            )
+                        )
+                        )
+                    : 0;
+                const exactAverage =
+                    ratedValues.length > 0
+                    ? (
+                        ratedValues.reduce((a, b) => a + b, 0) / ratedValues.length
+                        ).toFixed(1)
+                    : "0.0";
 
     useEffect(() => {
         if (!isOpen || !userEmail) return;
@@ -143,6 +159,10 @@ interface PublicReviewsResponse {
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!userEmail) return;
+        if (booksRating === 0 && notesRating === 0 && websiteRating === 0) {
+            alert("⭐ Kripya kam se kam ek category ko star rating dein.");
+            return;
+        }
         setIsSubmitting(true);
         try {
         const res = await fetch(`${API_BASE}/api/reviews/submit`, {
@@ -151,9 +171,9 @@ interface PublicReviewsResponse {
             body: JSON.stringify({
             email: userEmail,
             rating: overallRating,
-            books_rating: booksRating,
-            notes_rating: notesRating,
-            website_rating: websiteRating,
+            books_rating: booksRating || overallRating,
+            notes_rating: notesRating || overallRating,
+            website_rating: websiteRating || overallRating,
             tags: selectedTags.join(", "),
             feedback: feedback.trim(),
             }),
