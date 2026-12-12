@@ -430,6 +430,15 @@ export default function DashboardPage() {
   // 3. Login complete hote hi Pending Book / Note / Premium Checkout safely resume karo
   useEffect(() => {
     if (hasResumedRef.current || !userEmail || !profileLoaded) return;
+        const redirectAfterLogin = localStorage.getItem("bodhsetu_redirect_after_login");
+    if (redirectAfterLogin) {
+      localStorage.removeItem("bodhsetu_redirect_after_login");
+      if (/^\/(books|notes|pyq|profile)[a-zA-Z0-9/_-]*$/.test(redirectAfterLogin)) {
+        hasResumedRef.current = true;
+        router.push(redirectAfterLogin);
+        return;
+      }
+  }
     const pending = popPendingAction();
     if (!pending) return;
 
@@ -931,13 +940,32 @@ export default function DashboardPage() {
                   key={book.id || idx}
                   role="button"
                   tabIndex={0}
-                  onClick={() => router.push(`/books/${book.id}`)}
+                  onClick={() => {
+                    if (!isLoggedIn && !isStudentLoggedIn()) {
+                      localStorage.setItem(
+                        "bodhsetu_redirect_after_login",
+                        `/books/${book.id}`
+                      );
+                      setShowLoginModal(true);
+                      return;
+                    }
+                    router.push(`/books/${book.id}`);
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
+                      if (!isLoggedIn && !isStudentLoggedIn()) {
+                        localStorage.setItem(
+                          "bodhsetu_redirect_after_login",
+                          `/books/${book.id}`
+                        );
+                        setShowLoginModal(true);
+                        return;
+                      }
                       router.push(`/books/${book.id}`);
                     }
                   }}
+                  
                   className="group relative aspect-[2/3] w-full rounded-2xl shadow-sm hover:shadow-xl transition-all duration-300 hover:-translate-y-1 border border-gray-100 hover:border-purple-200 overflow-hidden bg-gradient-to-br from-indigo-100 to-purple-100 cursor-pointer"
                 >
                   {book.thumbnail_path ? (

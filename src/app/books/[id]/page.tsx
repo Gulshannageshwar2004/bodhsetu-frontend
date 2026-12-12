@@ -67,6 +67,7 @@ export default function BookDetailPage() {
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
 
+  const [authChecked, setAuthChecked] = useState(false);
   const [loggedIn, setLoggedIn] = useState(false);
   const [userEmail, setUserEmail] = useState("");
   const [resumeBanner, setResumeBanner] = useState<{ title: string; url: string } | null>(null);
@@ -114,6 +115,9 @@ export default function BookDetailPage() {
             if (mine) {
               setMyRating(mine.rating);
               setMyComment(mine.comment);
+            } else {
+              setMyRating(0);
+              setMyComment("");
             }
           }
           setLoading(false);
@@ -180,10 +184,24 @@ export default function BookDetailPage() {
   };
 
   useEffect(() => {
-    const auth = getStudentAuth();
     const isAuth = isStudentLoggedIn();
-    setLoggedIn(isAuth);
+    if (!isAuth) {
+      if (bookId && !Number.isNaN(bookId)) {
+        localStorage.setItem("bodhsetu_redirect_after_login", `/books/${bookId}`);
+      }
+      router.replace("/?login=1");
+      return;
+    }
+
+    const auth = getStudentAuth();
+    setAuthChecked(true);
+    setLoggedIn(true);
     setUserEmail(auth.email);
+    setLoading(true);
+    setNotFound(false);
+    setReviewMsg(null);
+    setMyRating(0);
+    setMyComment("");
 
     if (typeof window !== "undefined" && bookId) {
       setWishlisted(localStorage.getItem(`bodhsetu_wishlist_book_${bookId}`) === "1");
@@ -194,7 +212,7 @@ export default function BookDetailPage() {
   }, [bookId]);
 
   useEffect(() => {
-    if (!data?.book) return;
+    if (!authChecked || !data?.book) return;
     if (isStudentLoggedIn()) {
       logStudentActivity(
         "visit",
@@ -211,7 +229,7 @@ export default function BookDetailPage() {
         }
       }
     }
-  }, [data?.book?.id]);
+  }, [authChecked, data?.book?.id]);
 
   const handleBookAction = (action: "open" | "download") => {
     if (!data?.book) return;
@@ -341,7 +359,7 @@ export default function BookDetailPage() {
     }
   };
 
-  if (loading) {
+  if (!authChecked || loading) {
     return (
       <div className="min-h-screen bg-[#F4F7FE] flex items-center justify-center">
         <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-indigo-600" />

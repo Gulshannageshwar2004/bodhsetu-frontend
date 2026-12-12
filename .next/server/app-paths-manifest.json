@@ -1,15 +1,15 @@
 {
   "/_not-found/page": "app/_not-found/page.js",
+  "/books/[id]/page": "app/books/[id]/page.js",
   "/admin/page": "app/admin/page.js",
   "/notes/[branch]/page": "app/notes/[branch]/page.js",
-  "/books/[id]/page": "app/books/[id]/page.js",
   "/notes/[branch]/[type]/page": "app/notes/[branch]/[type]/page.js",
   "/notes/page": "app/notes/page.js",
-  "/page": "app/page.js",
-  "/sitemap.xml/route": "app/sitemap.xml/route.js",
   "/payment/page": "app/payment/page.js",
+  "/page": "app/page.js",
   "/policies/page": "app/policies/page.js",
+  "/profile/page": "app/profile/page.js",
+  "/sitemap.xml/route": "app/sitemap.xml/route.js",
   "/robots.txt/route": "app/robots.txt/route.js",
-  "/pyq/page": "app/pyq/page.js",
-  "/profile/page": "app/profile/page.js"
+  "/pyq/page": "app/pyq/page.js"
 }
