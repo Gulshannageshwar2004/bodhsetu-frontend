@@ -7,6 +7,7 @@ export const metadata: Metadata = {
   metadataBase: new URL("https://bodhsetu.in"),
   icons: {
     icon: [
+      { url: "/icon.jpeg", type: "image/jpeg" },
       { url: "/icon.jpeg", sizes: "192x192", type: "image/jpeg" },
       { url: "/icon.jpeg", sizes: "512x512", type: "image/jpeg" },
     ],
@@ -47,6 +48,21 @@ export const metadata: Metadata = {
     url: "https://bodhsetu.in",
     siteName: "BodhSetu",
     type: "website",
+    images: [
+      {
+        url: "/icon.jpeg",
+        width: 512,
+        height: 512,
+        alt: "BodhSetu Logo",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary",
+    title: "BodhSetu — Engineering Notes & Books",
+    description:
+      "Access free and premium engineering branch notes, PDF books, and study material on BodhSetu.",
+    images: ["/icon.jpeg"],
   },
   robots: {
     index: true,
@@ -56,9 +72,27 @@ export const metadata: Metadata = {
 
 const jsonLd = {
   "@context": "https://schema.org",
-  "@type": "WebSite",
-  name: "BodhSetu",
-  url: "https://bodhsetu.in",
+  "@graph": [
+    {
+      "@type": "Organization",
+      "@id": "https://bodhsetu.in/#organization",
+      name: "BodhSetu",
+      url: "https://bodhsetu.in",
+      logo: {
+        "@type": "ImageObject",
+        url: "https://bodhsetu.in/icon.jpeg",
+      },
+    },
+    {
+      "@type": "WebSite",
+      "@id": "https://bodhsetu.in/#website",
+      name: "BodhSetu",
+      url: "https://bodhsetu.in",
+      publisher: {
+        "@id": "https://bodhsetu.in/#organization",
+      },
+    },
+  ],
 };
 
 export default function RootLayout({
