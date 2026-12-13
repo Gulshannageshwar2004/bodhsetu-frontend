@@ -8,7 +8,7 @@ import {
   popPendingAction,
 } from "../../../../utils/pendingAction";
 
-const API_BASE = "https://bodhsetu-backend.onrender.com";
+const API_BASE = "https://api.bodhsetu.in";
 
 interface NoteItem {
   id: number;

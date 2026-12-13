@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import AdminAnalyticsView from "../../components/AdminAnalyticsView";
 import AdminReviewsPanel from "../../components/AdminReviewsPanel";
 
-const API_BASE = "https://bodhsetu-backend.onrender.com";
+const API_BASE = "https://api.bodhsetu.in";
 const ADMIN_TOKEN_KEY = "bodhsetu_admin_token";
 const ADMIN_PROFILE_KEY = "bodhsetu_admin_profile";
 
@@ -1959,6 +1959,7 @@ export default function AdminDashboardPage() {
                   ))}
                 </select>
               </div>
+              
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
                   Author Name

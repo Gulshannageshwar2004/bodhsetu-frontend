@@ -3,13 +3,13 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  executePdfAction,
-  isStudentLoggedIn,
-  logStudentActivity,
-  savePendingAction,
+    executePdfAction,
+    isStudentLoggedIn,
+    logStudentActivity,
+    savePendingAction,
 } from "../utils/pendingAction";
 
-const API_BASE = "https://bodhsetu-backend.onrender.com";
+const API_BASE = "https://api.bodhsetu.in";
 
 const BRANCH_ITEMS = [
   { slug: "cse", label: "Computer Science (CSE)", keywords: "cse computer science coding dsa dbms os" },

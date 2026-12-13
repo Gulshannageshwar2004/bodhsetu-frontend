@@ -2,7 +2,7 @@
 
     import React, { useEffect, useState } from "react";
 
-    const API_BASE = "https://bodhsetu-backend.onrender.com";
+    const API_BASE = "https://api.bodhsetu.in";
 
     const QUICK_TAGS = [
     "Best Handwritten Notes",

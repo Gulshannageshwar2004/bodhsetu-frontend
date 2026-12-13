@@ -35,7 +35,7 @@ export default function NotesPage({ params }: { params: { branch: string, type: 
     const fetchNotes = async () => {
       try {
         // आपके main.py का नया API Endpoint
-        const response = await fetch(`https://bodhsetu-backend.onrender.com/api/branch-notes/${params.branch}/${params.type}`);
+        const response = await fetch(`https://api.bodhsetu.in/api/branch-notes/${params.branch}/${params.type}`);
         const data = await response.json();
         
         if (!data.error && Array.isArray(data)) {
@@ -73,7 +73,7 @@ export default function NotesPage({ params }: { params: { branch: string, type: 
     formData.append("file", uploadFile);
 
     try {
-      const res = await fetch("https://bodhsetu-backend.onrender.com/api/admin/upload-note/", { 
+      const res = await fetch("https://api.bodhsetu.in/api/admin/upload-note/", { 
         method: "POST", 
         body: formData 
       });
@@ -97,7 +97,7 @@ export default function NotesPage({ params }: { params: { branch: string, type: 
   const handleDelete = async (id: number) => {
     if (confirm("Are you sure you want to delete this PDF?")) {
       try {
-        const response = await fetch(`https://bodhsetu-backend.onrender.com/api/admin/delete-note/${id}`, {
+        const response = await fetch(`https://api.bodhsetu.in/api/admin/delete-note/${id}`, {
             method: "DELETE"
         });
         const data = await response.json();

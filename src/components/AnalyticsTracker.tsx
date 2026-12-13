@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
 
-const API_BASE = "https://bodhsetu-backend.onrender.com";
+const API_BASE = "https://api.bodhsetu.in";
 
 export default function AnalyticsTracker() {
     const pathname = usePathname();

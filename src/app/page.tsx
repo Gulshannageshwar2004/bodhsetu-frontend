@@ -12,7 +12,7 @@ import {
 } from "../utils/pendingAction";
 import { ReviewModal } from "../components/ReviewFeedbackSystem";
 
-const API_BASE = "https://bodhsetu-backend.onrender.com";
+const API_BASE = "https://api.bodhsetu.in";
 
 export default function DashboardPage() {
   const router = useRouter();
