@@ -5,6 +5,14 @@ import AnalyticsTracker from "../components/AnalyticsTracker";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://bodhsetu.in"),
+  icons: {
+    icon: [
+      { url: "/icon.jpeg", sizes: "192x192", type: "image/jpeg" },
+      { url: "/icon.jpeg", sizes: "512x512", type: "image/jpeg" },
+    ],
+    shortcut: "/icon.jpeg",
+    apple: "/icon.jpeg",
+  },
   title: {
     default: "BodhSetu — Free & Premium Engineering Notes, Books & Study Material",
     template: "%s | BodhSetu",
