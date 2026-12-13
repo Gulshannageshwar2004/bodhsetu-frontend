@@ -178,6 +178,8 @@ interface CollegeItem {
     const [viewingPyq, setViewingPyq] = useState<PyqItem | null>(null);
     const [downloadingId, setDownloadingId] = useState<number | null>(null);
     const [isMobileView, setIsMobileView] = useState(false);
+    const [showLoginModal, setShowLoginModal] = useState(false);
+    const AUTH_API = process.env.NEXT_PUBLIC_API_URL || "https://bodhsetu-backend.onrender.com";
 
     // Admin Upload Modal states
     const [showUploadModal, setShowUploadModal] = useState(false);
@@ -457,20 +459,47 @@ interface CollegeItem {
     };
 
     // Open button: Full-screen in-app PDF viewer with Back button
+    const isUserLoggedIn = (): boolean => {
+        if (typeof window === "undefined") return false;
+        const keys = ["userEmail", "email", "bodhsetu_user", "bodhsetuUser", "user"];
+        for (const k of keys) {
+            const val = (localStorage.getItem(k) || "").trim();
+            if (val && val !== "null" && val !== "undefined" && val !== "{}") {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    const requireLogin = (): boolean => {
+        if (!isUserLoggedIn()) {
+            setShowLoginModal(true);
+            return false;
+        }
+        return true;
+    };
+
+    const handleSocialLogin = (provider: "google" | "facebook") => {
+        window.location.href = `${AUTH_API}/login/${provider}`;
+    };
+
+    // Open button: Full-screen in-app PDF viewer with Back button
     const handleOpenPyq = async (pyq: PyqItem) => {
+        if (!requireLogin()) return;
+
         if (!pyq.file_path) {
-        alert("PDF link available nahi hai.");
-        return;
+            alert("PDF link available nahi hai.");
+            return;
         }
 
         try {
-        const check = await fetch(pyq.file_path, { method: "HEAD" });
-        if (check.status === 404) {
-            alert("⚠️ Admin ne ye PYQ PDF update ya remove kar diya hai. Kripya thodi der baad check karein.");
-            return;
-        }
+            const check = await fetch(pyq.file_path, { method: "HEAD" });
+            if (check.status === 404) {
+                alert("⚠️ Admin ne ye PYQ PDF update ya remove kar diya hai. Kripya thodi der baad check karein.");
+                return;
+            }
         } catch {
-        // Proceed to open if HEAD check is skipped
+            // Proceed to open if HEAD check is skipped
         }
 
         recordPyqActivity(pyq);
@@ -479,21 +508,23 @@ interface CollegeItem {
 
     // Download button: Direct PDF file download to device
     const handleDownloadPyq = async (pyq: PyqItem) => {
+        if (!requireLogin()) return;
+
         if (!pyq.file_path) {
-        alert("PDF link available nahi hai.");
-        return;
+            alert("PDF link available nahi hai.");
+            return;
         }
 
         setDownloadingId(pyq.id);
         try {
-        const response = await fetch(pyq.file_path);
-        if (response.status === 404) {
-            alert("⚠️ Admin ne ye PYQ PDF update ya remove kar diya hai. Kripya thodi der baad check karein.");
-            return;
-        }
-        if (!response.ok) {
-            throw new Error("Download failed");
-        }
+            const response = await fetch(pyq.file_path);
+            if (response.status === 404) {
+                alert("⚠️ Admin ne ye PYQ PDF update ya remove kar diya hai. Kripya thodi der baad check karein.");
+                return;
+            }
+            if (!response.ok) {
+                throw new Error("Download failed");
+            }
 
         const blob = await response.blob();
         const blobUrl = window.URL.createObjectURL(blob);
