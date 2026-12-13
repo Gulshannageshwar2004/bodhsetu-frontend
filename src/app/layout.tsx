@@ -7,12 +7,12 @@ export const metadata: Metadata = {
   metadataBase: new URL("https://bodhsetu.in"),
   icons: {
     icon: [
-      { url: "/icon.png", type: "image/png" },
-      { url: "/icon.png", sizes: "192x192", type: "image/png" },
-      { url: "/icon.png", sizes: "512x512", type: "image/png" },
+      { url: "/favicon.png", type: "image/png" },
+      { url: "/favicon.png", sizes: "192x192", type: "image/png" },
+      { url: "/favicon.png", sizes: "512x512", type: "image/png" },
     ],
-    shortcut: "/icon.png",
-    apple: "/icon.png",
+    shortcut: "/favicon.png",
+    apple: "/favicon.png",
   },
   title: {
     default: "BodhSetu — Free & Premium Engineering Notes, Books & Study Material",
