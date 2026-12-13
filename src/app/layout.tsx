@@ -7,12 +7,12 @@ export const metadata: Metadata = {
   metadataBase: new URL("https://bodhsetu.in"),
   icons: {
     icon: [
-      { url: "/icon.jpeg", type: "image/jpeg" },
-      { url: "/icon.jpeg", sizes: "192x192", type: "image/jpeg" },
-      { url: "/icon.jpeg", sizes: "512x512", type: "image/jpeg" },
+      { url: "/icon.png", type: "image/png" },
+      { url: "/icon.png", sizes: "192x192", type: "image/png" },
+      { url: "/icon.png", sizes: "512x512", type: "image/png" },
     ],
-    shortcut: "/icon.jpeg",
-    apple: "/icon.jpeg",
+    shortcut: "/icon.png",
+    apple: "/icon.png",
   },
   title: {
     default: "BodhSetu — Free & Premium Engineering Notes, Books & Study Material",
@@ -50,7 +50,7 @@ export const metadata: Metadata = {
     type: "website",
     images: [
       {
-        url: "/icon.jpeg",
+        url: "/icon.png",
         width: 512,
         height: 512,
         alt: "BodhSetu Logo",
@@ -62,7 +62,7 @@ export const metadata: Metadata = {
     title: "BodhSetu — Engineering Notes & Books",
     description:
       "Access free and premium engineering branch notes, PDF books, and study material on BodhSetu.",
-    images: ["/icon.jpeg"],
+    images: ["/icon.png"],
   },
   robots: {
     index: true,
@@ -80,7 +80,7 @@ const jsonLd = {
       url: "https://bodhsetu.in",
       logo: {
         "@type": "ImageObject",
-        url: "https://bodhsetu.in/icon.jpeg",
+        url: "https://bodhsetu.in/icon.png",
       },
     },
     {

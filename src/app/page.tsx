@@ -1142,7 +1142,7 @@ export default function DashboardPage() {
               }}
             >
               <img
-                src="/icon.jpeg"
+                src="/icon.png"
                 alt="BodhSetu Logo"
                 className="w-full h-full object-cover scale-110"
               />
