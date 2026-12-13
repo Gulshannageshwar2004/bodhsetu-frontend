@@ -1134,15 +1134,19 @@ export default function DashboardPage() {
           }`}
         >
           <div
-            className="w-10 h-10 bg-gradient-to-br from-purple-600 to-indigo-700 text-white rounded-xl flex items-center justify-center font-bold text-xl shadow-lg flex-shrink-0 cursor-pointer"
-            onClick={() => {
-              setActiveTab("dashboard");
-              setSelectedCategory(null);
-              setSelectedField(null);
-            }}
-          >
-            📖
-          </div>
+              className="w-10 h-10 rounded-xl overflow-hidden shadow-sm cursor-pointer shrink-0"
+              onClick={() => {
+                setActiveTab("dashboard");
+                setSelectedCategory(null);
+                setSelectedField(null);
+              }}
+            >
+              <img
+                src="/icon.jpeg"
+                alt="BodhSetu Logo"
+                className="w-full h-full object-cover scale-110"
+              />
+        </div>
           {isSidebarOpen && (
             <div
               className="overflow-hidden whitespace-nowrap cursor-pointer"
