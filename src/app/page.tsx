@@ -1737,6 +1737,7 @@ export default function DashboardPage() {
                       Love &amp; Relationships
                     </option>
                     <option value="Life Philosophy">Life Philosophy</option>
+                    <option value="Finance">Novel</option>
                   </select>
                 </div>
                 <div className="flex-1">
@@ -1874,10 +1875,15 @@ export default function DashboardPage() {
                   <option value="Psychology">Psychology</option>
                   <option value="Self Growth">Self Growth</option>
                   <option value="Finance">Finance</option>
-                  <option value="Love & Relationships">
-                    Love &amp; Relationships
-                  </option>
-                  <option value="Life Philosophy">Life Philosophy</option>
+                  <option value="Love & Relationships">Love &amp; Relationships</option>
+                  <option value="Hindi Novels">Hindi Novels</option>
+                  <option value="English Novels">English Novels</option>
+                  <option value="Short Stories">Short Stories</option>
+                  <option value="Spirituality & Philosophy">Spirituality &amp; Philosophy</option>
+                  <option value="Biography">Biography</option>
+                  <option value="Mystery & Thriller">Mystery &amp; Thriller</option>
+                  <option value="Poetry & Shayari">Poetry &amp; Shayari</option>
+                  <option value="History & Mythology">History &amp; Mythology</option>
                 </select>
               </div>
 

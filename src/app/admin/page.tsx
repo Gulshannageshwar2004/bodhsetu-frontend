@@ -25,7 +25,14 @@ const BOOK_CATEGORIES = [
   "Self Growth",
   "Finance",
   "Love & Relationships",
-  "Life Philosophy",
+  "Hindi Novels",
+  "English Novels",
+  "Short Stories",
+  "Spirituality & Philosophy",
+  "Biography",
+  "Mystery & Thriller",
+  "Poetry & Shayari",
+  "History & Mythology",
 ];
 
 const MP_COLLEGES = [
