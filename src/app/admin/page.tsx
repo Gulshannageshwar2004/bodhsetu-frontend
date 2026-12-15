@@ -4,6 +4,7 @@ import React, { useState, useEffect, useMemo, useCallback, useRef } from "react"
 import { useRouter } from "next/navigation";
 import AdminAnalyticsView from "../../components/AdminAnalyticsView";
 import AdminReviewsPanel from "../../components/AdminReviewsPanel";
+import AdminTeamMembersPanel from "../../components/AdminTeamMembersPanel";
 import BranchMultiSelect from "../../components/BranchMultiSelect";
 
 const API_BASE = "https://api.bodhsetu.in";
@@ -20,6 +21,11 @@ const BRANCHES = [
   { slug: "ce", label: "CE" },
   { slug: "ee", label: "EE" },
 ];
+
+const ALL_BRANCH_SLUGS = BRANCHES.map((b) => b.slug);
+const BRANCH_LABEL_MAP: Record<string, string> = Object.fromEntries(
+  BRANCHES.map((b) => [b.slug, b.label])
+);
 
 const BOOK_CATEGORIES = [
   "Psychology",
@@ -53,31 +59,81 @@ const MP_COLLEGES = [
 
 const SEMESTERS = ["Sem 1", "Sem 2", "Sem 3", "Sem 4", "Sem 5", "Sem 6", "Sem 7", "Sem 8"];
 
+type StaffRole = "admin" | "pyq_uploader";
+
 type AdminTab =
   | "dashboard"
   | "books"
   | "notes"
   | "pyqs"
   | "users"
+  | "members"
   | "reviews"
   | "analytics"
   | "settings";
+
+function parseBranchTokens(raw?: string | null): string[] {
+  const cleaned = String(raw || "").trim().toLowerCase();
+  if (!cleaned) return [];
+  if (cleaned === "all" || cleaned === "all-branches" || cleaned === "all_branches") {
+    return [...ALL_BRANCH_SLUGS];
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of cleaned.split(",")) {
+    const slug = part.trim();
+    if (slug && !seen.has(slug)) {
+      seen.add(slug);
+      out.push(slug);
+    }
+  }
+  return out;
+}
+
+function matchesBranchFilter(storedRaw?: string | null, targetRaw?: string | null): boolean {
+  const target = String(targetRaw || "").trim().toLowerCase();
+  if (!target || target === "all") return true;
+  const stored = String(storedRaw || "").trim().toLowerCase();
+  if (stored === "all" || stored === "all-branches" || stored === "all_branches") return true;
+  return parseBranchTokens(stored).includes(target);
+}
+
+function formatBranchBadge(raw?: string | null): string {
+  const cleaned = String(raw || "").trim().toLowerCase();
+  if (!cleaned) return "-";
+  if (cleaned === "all" || cleaned === "all-branches" || cleaned === "all_branches") {
+    return "All Branches (1st Year)";
+  }
+  const tokens = parseBranchTokens(cleaned);
+  if (tokens.length >= ALL_BRANCH_SLUGS.length) return "All Branches (1st Year)";
+  if (tokens.length === 1) return BRANCH_LABEL_MAP[tokens[0]] || tokens[0].toUpperCase();
+  if (tokens.length === 2) {
+    return `${BRANCH_LABEL_MAP[tokens[0]] || tokens[0].toUpperCase()} & ${
+      BRANCH_LABEL_MAP[tokens[1]] || tokens[1].toUpperCase()
+    }`;
+  }
+  return `${BRANCH_LABEL_MAP[tokens[0]] || tokens[0].toUpperCase()} + ${tokens.length - 1} more`;
+}
 
 export default function AdminDashboardPage() {
   const router = useRouter();
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  // Dedicated Admin Auth State
+  // Dedicated Staff Auth State (Super Admin or PYQ Uploader Member)
   const [authChecking, setAuthChecking] = useState(true);
   const [adminToken, setAdminToken] = useState<string | null>(null);
   const [adminEmail, setAdminEmail] = useState<string>("");
+  const [staffRole, setStaffRole] = useState<StaffRole>("admin");
+  const [staffDisplayName, setStaffDisplayName] = useState<string>("");
 
-  // Admin Profile State (Customizable Name & Photo)
+  const isSuperAdmin = staffRole === "admin";
+
+  // Admin Profile State (Customizable Name & Photo for Super Admin)
   const [adminName, setAdminName] = useState("Gulshan Kumar Nageshwar");
   const [adminAvatar, setAdminAvatar] = useState<string>("");
   const [profileSavedMsg, setProfileSavedMsg] = useState("");
 
-  // Admin Login Form State
+  // Login Form State
   const [loginEmail, setLoginEmail] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -105,6 +161,7 @@ export default function AdminDashboardPage() {
   const [notes, setNotes] = useState<any[]>([]);
   const [pyqs, setPyqs] = useState<any[]>([]);
   const [users, setUsers] = useState<any[]>([]);
+  const [membersCount, setMembersCount] = useState<number>(0);
   const [reviewsCount, setReviewsCount] = useState<number>(0);
   const [isLoadingData, setIsLoadingData] = useState(false);
 
@@ -157,6 +214,25 @@ export default function AdminDashboardPage() {
   const [pyqPdfFile, setPyqPdfFile] = useState<File | null>(null);
   const [savingPyq, setSavingPyq] = useState(false);
 
+  // Clear all session state cleanly
+  const clearSessionState = useCallback(() => {
+    localStorage.removeItem(ADMIN_TOKEN_KEY);
+    setAdminToken(null);
+    setAdminEmail("");
+    setStaffRole("admin");
+    setStaffDisplayName("");
+    setActiveTab("dashboard");
+    setBooks([]);
+    setNotes([]);
+    setPyqs([]);
+    setUsers([]);
+    setMembersCount(0);
+    setReviewsCount(0);
+    setShowBookModal(false);
+    setShowNoteModal(false);
+    setShowPyqModal(false);
+  }, []);
+
   // Ctrl+K Global Search Shortcut
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -181,7 +257,7 @@ export default function AdminDashboardPage() {
     } catch {}
   }, []);
 
-  // 1. Verify Dedicated Admin Token
+  // 1. Verify Dedicated Staff Token (Admin OR PYQ Uploader)
   useEffect(() => {
     const savedAdminToken = localStorage.getItem(ADMIN_TOKEN_KEY);
     if (!savedAdminToken) {
@@ -195,8 +271,14 @@ export default function AdminDashboardPage() {
       .then((res) => res.json())
       .then((data) => {
         if (data?.authenticated && data?.email) {
+          const role: StaffRole = data.role === "admin" ? "admin" : "pyq_uploader";
+          setStaffRole(role);
           setAdminToken(savedAdminToken);
           setAdminEmail(data.email);
+          setStaffDisplayName(data.name || data.email);
+          if (role !== "admin") {
+            setActiveTab("pyqs");
+          }
         } else {
           localStorage.removeItem(ADMIN_TOKEN_KEY);
         }
@@ -205,7 +287,7 @@ export default function AdminDashboardPage() {
       .finally(() => setAuthChecking(false));
   }, []);
 
-  // Admin Login Handler
+  // Staff Login Handler (Main Admin + PYQ Team Members)
   const handleAdminLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError("");
@@ -221,12 +303,16 @@ export default function AdminDashboardPage() {
       });
       const data = await res.json();
       if (res.ok && data?.authenticated && data?.token) {
+        const role: StaffRole = data.role === "admin" ? "admin" : "pyq_uploader";
         localStorage.setItem(ADMIN_TOKEN_KEY, data.token);
-        setAdminToken(data.token);
+        setStaffRole(role);
         setAdminEmail(data.email || loginEmail.trim());
+        setStaffDisplayName(data.name || data.email || loginEmail.trim());
+        setActiveTab(role === "admin" ? "dashboard" : "pyqs");
+        setAdminToken(data.token);
         setLoginPassword("");
       } else {
-        setLoginError(data?.detail || data?.error || "Galat Admin Email ya Password!");
+        setLoginError(data?.detail || data?.error || "Galat Email ya Password!");
       }
     } catch {
       setLoginError("Server se connect nahi ho paya. 10 sec baad dobara try karein.");
@@ -236,67 +322,102 @@ export default function AdminDashboardPage() {
   };
 
   const handleAdminLogout = () => {
-    localStorage.removeItem(ADMIN_TOKEN_KEY);
-    setAdminToken(null);
-    setAdminEmail("");
+    clearSessionState();
     setLoginPassword("");
     setLoginError("");
   };
 
-  // 2. Fetch All Live Data from PostgreSQL Backend
-  const loadAllAdminData = useCallback(async (token: string) => {
-    setIsLoadingData(true);
-    try {
-      const headers = { Authorization: `Bearer ${token}` };
-      const [ovRes, booksRes, notesRes, pyqsRes, usersRes, reviewsRes] = await Promise.all([
-        fetch(`${API_BASE}/api/admin/overview`, { headers }),
-        fetch(`${API_BASE}/api/books/all`),
-        fetch(`${API_BASE}/api/admin/branch-notes/all`, { headers }),
-        fetch(`${API_BASE}/api/pyqs/`),
-        fetch(`${API_BASE}/api/admin/users`, { headers }),
-        fetch(`${API_BASE}/api/admin/reviews`).catch(() => null),
-      ]);
+  // 2. Role-Aware Live Data Fetcher
+  const loadAllAdminData = useCallback(
+    async (token: string, role: StaffRole) => {
+      setIsLoadingData(true);
+      try {
+        const headers = { Authorization: `Bearer ${token}` };
 
-      if (ovRes.status === 401 || ovRes.status === 403) {
-        localStorage.removeItem(ADMIN_TOKEN_KEY);
-        setAdminToken(null);
-        return;
+        // Restricted PYQ Uploader: ONLY load staff PYQ list (never touch admin-only APIs)
+        if (role !== "admin") {
+          const pyqsRes = await fetch(`${API_BASE}/api/admin/pyqs/all`, { headers });
+          if (pyqsRes.status === 401 || pyqsRes.status === 403) {
+            clearSessionState();
+            setLoginError("Aapka session expire ho gaya ya Admin ne access band kar diya hai.");
+            return;
+          }
+          const pyqsData = await pyqsRes.json().catch(() => []);
+          if (Array.isArray(pyqsData)) setPyqs(pyqsData);
+          return;
+        }
+
+        // Super Admin: load full console data
+        const [ovRes, booksRes, notesRes, pyqsRes, usersRes, reviewsRes, membersRes] =
+          await Promise.all([
+            fetch(`${API_BASE}/api/admin/overview`, { headers }),
+            fetch(`${API_BASE}/api/books/all`),
+            fetch(`${API_BASE}/api/admin/branch-notes/all`, { headers }),
+            fetch(`${API_BASE}/api/admin/pyqs/all`, { headers }),
+            fetch(`${API_BASE}/api/admin/users`, { headers }),
+            fetch(`${API_BASE}/api/admin/reviews`).catch(() => null),
+            fetch(`${API_BASE}/api/admin/members`, { headers }).catch(() => null),
+          ]);
+
+        if (ovRes.status === 401 || ovRes.status === 403) {
+          clearSessionState();
+          return;
+        }
+
+        const [ovData, booksData, notesData, pyqsData, usersData, reviewsData, membersData] =
+          await Promise.all([
+            ovRes.json().catch(() => ({})),
+            booksRes.json().catch(() => []),
+            notesRes.json().catch(() => []),
+            pyqsRes.json().catch(() => []),
+            usersRes.json().catch(() => []),
+            reviewsRes ? reviewsRes.json().catch(() => ({})) : Promise.resolve({}),
+            membersRes ? membersRes.json().catch(() => []) : Promise.resolve([]),
+          ]);
+
+        if (ovData && !ovData.error) setOverview(ovData);
+        if (Array.isArray(booksData)) setBooks(booksData);
+        if (Array.isArray(notesData)) setNotes(notesData);
+        if (Array.isArray(pyqsData)) setPyqs(pyqsData);
+        if (Array.isArray(usersData)) setUsers(usersData);
+        if (reviewsData?.summary?.total !== undefined) {
+          setReviewsCount(Number(reviewsData.summary.total) || 0);
+        }
+        if (Array.isArray(membersData)) {
+          setMembersCount(membersData.length);
+        }
+      } catch (err) {
+        console.error("Failed loading staff data", err);
+      } finally {
+        setIsLoadingData(false);
       }
-
-      const [ovData, booksData, notesData, pyqsData, usersData, reviewsData] = await Promise.all([
-        ovRes.json().catch(() => ({})),
-        booksRes.json().catch(() => []),
-        notesRes.json().catch(() => []),
-        pyqsRes.json().catch(() => []),
-        usersRes.json().catch(() => []),
-        reviewsRes ? reviewsRes.json().catch(() => ({})) : Promise.resolve({}),
-      ]);
-
-      if (ovData && !ovData.error) setOverview(ovData);
-      if (Array.isArray(booksData)) setBooks(booksData);
-      if (Array.isArray(notesData)) setNotes(notesData);
-      if (Array.isArray(pyqsData)) setPyqs(pyqsData);
-      if (Array.isArray(usersData)) setUsers(usersData);
-      if (reviewsData?.summary?.total !== undefined) {
-        setReviewsCount(Number(reviewsData.summary.total) || 0);
-      }
-    } catch (err) {
-      console.error("Failed loading admin data", err);
-    } finally {
-      setIsLoadingData(false);
-    }
-  }, []);
+    },
+    [clearSessionState]
+  );
 
   useEffect(() => {
     if (!authChecking && adminToken) {
-      loadAllAdminData(adminToken);
+      loadAllAdminData(adminToken, staffRole);
     }
-  }, [authChecking, adminToken, loadAllAdminData]);
+  }, [authChecking, adminToken, staffRole, loadAllAdminData]);
+
+  // Enforce PYQ-only tab guard for restricted members
+  useEffect(() => {
+    if (!isSuperAdmin && activeTab !== "pyqs") {
+      setActiveTab("pyqs");
+    }
+  }, [isSuperAdmin, activeTab]);
 
   // Derived Real-Time Metrics
   const totalPdfs = overview.total_books + overview.total_notes + overview.total_pyqs;
   const freeUsersCount = Math.max(0, overview.total_users - overview.premium_users);
   const estRevenue = overview.premium_users * 499 + overview.single_note_unlocks * 19;
+
+  const myPyqCount = useMemo(() => {
+    const me = adminEmail.trim().toLowerCase();
+    if (!me) return 0;
+    return pyqs.filter((p) => String(p.uploaded_by || "").trim().toLowerCase() === me).length;
+  }, [pyqs, adminEmail]);
 
   // Dynamic Today's Date
   const todayLabel = useMemo(() => {
@@ -307,10 +428,23 @@ export default function AdminDashboardPage() {
     };
   }, []);
 
-  // Global Search Results
+  // Global Search Results (Role-Scoped)
   const globalResults = useMemo(() => {
     const q = globalSearch.trim().toLowerCase();
     if (!q) return null;
+    const matchedPyqs = pyqs
+      .filter(
+        (p) =>
+          String(p.title || "").toLowerCase().includes(q) ||
+          String(p.subject_code || "").toLowerCase().includes(q) ||
+          String(p.branch || "").toLowerCase().includes(q)
+      )
+      .slice(0, 6);
+
+    if (!isSuperAdmin) {
+      return { books: [], notes: [], pyqs: matchedPyqs, users: [] };
+    }
+
     return {
       books: books.filter((b) => String(b.title || "").toLowerCase().includes(q)).slice(0, 4),
       notes: notes
@@ -320,13 +454,7 @@ export default function AdminDashboardPage() {
             String(n.branch || "").toLowerCase().includes(q)
         )
         .slice(0, 4),
-      pyqs: pyqs
-        .filter(
-          (p) =>
-            String(p.title || "").toLowerCase().includes(q) ||
-            String(p.subject_code || "").toLowerCase().includes(q)
-        )
-        .slice(0, 4),
+      pyqs: matchedPyqs.slice(0, 4),
       users: users
         .filter(
           (u) =>
@@ -335,9 +463,9 @@ export default function AdminDashboardPage() {
         )
         .slice(0, 4),
     };
-  }, [globalSearch, books, notes, pyqs, users]);
+  }, [globalSearch, isSuperAdmin, books, notes, pyqs, users]);
 
-  // Live Recent Activity Feed (Built from real DB records)
+  // Live Recent Activity Feed (Super Admin Only)
   const recentActivities = useMemo(() => {
     const feed: { icon: string; bg: string; text: string; tag: string }[] = [];
     users.slice(0, 3).forEach((u) => {
@@ -355,7 +483,7 @@ export default function AdminDashboardPage() {
         icon: n.is_premium ? "💎" : "📄",
         bg: n.is_premium ? "bg-purple-100 text-purple-700" : "bg-green-100 text-green-700",
         text: `${n.is_premium ? "Premium HD Note" : "Free Note"}: ${n.title}`,
-        tag: String(n.branch || "").toUpperCase(),
+        tag: formatBranchBadge(n.branch),
       });
     });
     books.slice(0, 2).forEach((b) => {
@@ -369,7 +497,7 @@ export default function AdminDashboardPage() {
     return feed.slice(0, 6);
   }, [users, notes, books]);
 
-  // Filtered Lists for Tabs
+  // Filtered Lists for Tabs (Exact Multi-Branch Token Matching)
   const filteredBooks = useMemo(() => {
     const q = bookSearch.trim().toLowerCase();
     if (!q) return books;
@@ -383,8 +511,7 @@ export default function AdminDashboardPage() {
   const filteredNotes = useMemo(() => {
     const q = noteSearch.trim().toLowerCase();
     return notes.filter((n) => {
-      const branchOk =
-        noteBranchFilter === "all" || String(n.branch || "").toLowerCase() === noteBranchFilter;
+      const branchOk = matchesBranchFilter(n.branch, noteBranchFilter);
       const typeOk =
         noteTypeFilter === "all" ||
         (noteTypeFilter === "premium" ? Boolean(n.is_premium) : !Boolean(n.is_premium));
@@ -400,13 +527,13 @@ export default function AdminDashboardPage() {
     const q = pyqSearch.trim().toLowerCase();
     return pyqs.filter((p) => {
       const collegeOk = pyqCollegeFilter === "all" || p.college_id === pyqCollegeFilter;
-      const branchOk =
-        pyqBranchFilter === "all" || String(p.branch || "").toUpperCase() === pyqBranchFilter;
+      const branchOk = matchesBranchFilter(p.branch, pyqBranchFilter);
       const textOk =
         !q ||
         String(p.title || "").toLowerCase().includes(q) ||
         String(p.subject_code || "").toLowerCase().includes(q) ||
-        String(p.exam_year || "").toLowerCase().includes(q);
+        String(p.exam_year || "").toLowerCase().includes(q) ||
+        String(p.uploaded_by || "").toLowerCase().includes(q);
       return collegeOk && branchOk && textOk;
     });
   }, [pyqs, pyqCollegeFilter, pyqBranchFilter, pyqSearch]);
@@ -425,11 +552,11 @@ export default function AdminDashboardPage() {
     });
   }, [users, userSearch, userPlanFilter]);
 
-  // Branch-wise Analytics
+  // Branch-wise Analytics (Multi-Branch & All-Branches Aware)
   const branchStats = useMemo(() => {
     return BRANCHES.map((b) => {
-      const bNotes = notes.filter((n) => String(n.branch || "").toLowerCase() === b.slug);
-      const bPyqs = pyqs.filter((p) => String(p.branch || "").toLowerCase() === b.slug);
+      const bNotes = notes.filter((n) => matchesBranchFilter(n.branch, b.slug));
+      const bPyqs = pyqs.filter((p) => matchesBranchFilter(p.branch, b.slug));
       return {
         label: b.label,
         totalNotes: bNotes.length,
@@ -441,18 +568,20 @@ export default function AdminDashboardPage() {
 
   // ======= CRUD HANDLERS =======
   const openCreateBook = () => {
+    if (!isSuperAdmin) return;
     setEditingBook(null);
     setBookTitle("");
     setBookCategory(BOOK_CATEGORIES[0]);
     setBookThumbUrl("");
     setBookThumbFile(null);
     setBookPdfFile(null);
-    setShowBookModal(true);
     setBookAuthor("");
     setBookDescription("");
+    setShowBookModal(true);
   };
 
   const openEditBook = (book: any) => {
+    if (!isSuperAdmin) return;
     setEditingBook(book);
     setBookAuthor(book.author || "");
     setBookDescription(book.description || "");
@@ -470,7 +599,7 @@ export default function AdminDashboardPage() {
 
   const handleSaveBook = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!adminToken) return;
+    if (!adminToken || !isSuperAdmin) return;
     if (!editingBook && !bookPdfFile) return alert("Please select a Book PDF.");
     if (!editingBook && !bookThumbFile && !bookThumbUrl.trim()) {
       return alert("Please select a Cover Photo or paste a Cover Image URL.");
@@ -504,7 +633,7 @@ export default function AdminDashboardPage() {
       const data = await res.json();
       if (res.ok && data.book) {
         setShowBookModal(false);
-        await loadAllAdminData(adminToken);
+        await loadAllAdminData(adminToken, staffRole);
         alert(editingBook ? "Book updated! ✅" : "Book uploaded! ✅");
       } else {
         alert(data.error || data.detail || "Action failed");
@@ -517,16 +646,17 @@ export default function AdminDashboardPage() {
   };
 
   const handleDeleteBook = async (id: number) => {
-    if (!adminToken || !confirm("Delete this Book permanently?")) return;
+    if (!adminToken || !isSuperAdmin || !confirm("Delete this Book permanently?")) return;
     const res = await fetch(`${API_BASE}/api/admin/delete-book/${id}`, {
       method: "DELETE",
       headers: { Authorization: `Bearer ${adminToken}` },
     });
-    if (res.ok) await loadAllAdminData(adminToken);
+    if (res.ok) await loadAllAdminData(adminToken, staffRole);
     else alert("Delete failed");
   };
 
   const openCreateNote = (defaultType: "free" | "premium" = "premium") => {
+    if (!isSuperAdmin) return;
     setEditingNote(null);
     setNoteTitle("");
     setNoteBranch("cse");
@@ -540,6 +670,7 @@ export default function AdminDashboardPage() {
   };
 
   const openEditNote = (note: any) => {
+    if (!isSuperAdmin) return;
     setEditingNote(note);
     setNoteTitle(note.title || "");
     setNoteBranch((note.branch || "cse").toLowerCase());
@@ -558,7 +689,7 @@ export default function AdminDashboardPage() {
 
   const handleSaveNote = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!adminToken) return;
+    if (!adminToken || !isSuperAdmin) return;
     if (!editingNote && !notePdfFile) return alert("Please select a PDF file.");
     if (!noteBranch.trim()) return alert("Please select at least one branch.");
     setSavingNote(true);
@@ -593,7 +724,7 @@ export default function AdminDashboardPage() {
       const data = await res.json();
       if (res.ok && (data.note || data.id || data.title)) {
         setShowNoteModal(false);
-        await loadAllAdminData(adminToken);
+        await loadAllAdminData(adminToken, staffRole);
         alert(editingNote ? "Note updated! ✅" : "Note uploaded! ✅");
       } else {
         alert(data.error || data.detail || "Action failed");
@@ -606,13 +737,20 @@ export default function AdminDashboardPage() {
   };
 
   const handleDeleteNote = async (id: number) => {
-    if (!adminToken || !confirm("Delete this Note PDF permanently?")) return;
+    if (!adminToken || !isSuperAdmin || !confirm("Delete this Note PDF permanently?")) return;
     const res = await fetch(`${API_BASE}/api/branch-notes/${id}`, {
       method: "DELETE",
       headers: { Authorization: `Bearer ${adminToken}` },
     });
-    if (res.ok) await loadAllAdminData(adminToken);
+    if (res.ok) await loadAllAdminData(adminToken, staffRole);
     else alert("Delete failed");
+  };
+
+  const canEditPyq = (pyq: any) => {
+    if (isSuperAdmin) return true;
+    return (
+      String(pyq?.uploaded_by || "").trim().toLowerCase() === adminEmail.trim().toLowerCase()
+    );
   };
 
   const openCreatePyq = () => {
@@ -628,6 +766,10 @@ export default function AdminDashboardPage() {
   };
 
   const openEditPyq = (pyq: any) => {
+    if (!canEditPyq(pyq)) {
+      alert("Aap sirf apne upload kiye hue PYQ edit kar sakte hain.");
+      return;
+    }
     setEditingPyq(pyq);
     setPyqTitle(pyq.title || "");
     setPyqCollege(pyq.college_id || "rgpv-bhopal");
@@ -643,6 +785,7 @@ export default function AdminDashboardPage() {
     e.preventDefault();
     if (!adminToken) return;
     if (!editingPyq && !pyqPdfFile) return alert("Please select a PYQ PDF file.");
+    if (!pyqBranch.trim()) return alert("Please select at least one branch.");
     setSavingPyq(true);
     const formData = new FormData();
     formData.append("title", pyqTitle.trim());
@@ -666,9 +809,14 @@ export default function AdminDashboardPage() {
         body: formData,
       });
       const data = await res.json();
+      if (res.status === 403 && !isSuperAdmin && data?.detail?.includes("disabled")) {
+        clearSessionState();
+        alert(data.detail);
+        return;
+      }
       if (res.ok && data.pyq) {
         setShowPyqModal(false);
-        await loadAllAdminData(adminToken);
+        await loadAllAdminData(adminToken, staffRole);
         alert(editingPyq ? "PYQ updated! ✅" : "PYQ uploaded! ✅");
       } else {
         alert(data.error || data.detail || "Action failed");
@@ -681,17 +829,17 @@ export default function AdminDashboardPage() {
   };
 
   const handleDeletePyq = async (id: number) => {
-    if (!adminToken || !confirm("Delete this PYQ PDF permanently?")) return;
+    if (!adminToken || !isSuperAdmin || !confirm("Delete this PYQ PDF permanently?")) return;
     const res = await fetch(`${API_BASE}/api/admin/pyqs/${id}`, {
       method: "DELETE",
       headers: { Authorization: `Bearer ${adminToken}` },
     });
-    if (res.ok) await loadAllAdminData(adminToken);
+    if (res.ok) await loadAllAdminData(adminToken, staffRole);
     else alert("Delete failed");
   };
 
   const handleTogglePremium = async (email: string, currentlyPremium: boolean) => {
-    if (!adminToken) return;
+    if (!adminToken || !isSuperAdmin) return;
     const actionLabel = currentlyPremium
       ? "REVOKE Yearly Premium from"
       : "ACTIVATE Yearly Premium (1 Year) for";
@@ -708,7 +856,7 @@ export default function AdminDashboardPage() {
       });
       const data = await res.json();
       if (res.ok && !data.error) {
-        await loadAllAdminData(adminToken);
+        await loadAllAdminData(adminToken, staffRole);
         alert(data.message || "Updated!");
       } else {
         alert(data.error || data.detail || "Failed to update user");
@@ -733,6 +881,7 @@ export default function AdminDashboardPage() {
 
   const handleSaveAdminProfile = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isSuperAdmin) return;
     localStorage.setItem(
       ADMIN_PROFILE_KEY,
       JSON.stringify({ name: adminName.trim() || "Admin", avatar: adminAvatar })
@@ -748,12 +897,12 @@ export default function AdminDashboardPage() {
     return (
       <div className="min-h-screen bg-[#0A1944] flex flex-col items-center justify-center p-4 text-white">
         <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-blue-400 mb-3"></div>
-        <p className="text-sm font-bold text-blue-200">Verifying Admin Session...</p>
+        <p className="text-sm font-bold text-blue-200">Verifying Staff Session...</p>
       </div>
     );
   }
 
-  // ======= DEDICATED ADMIN LOGIN SCREEN =======
+  // ======= DEDICATED ADMIN / TEAM LOGIN SCREEN =======
   if (!adminToken) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-[#061133] via-[#0D2159] to-[#08153B] flex items-center justify-center p-4 font-sans">
@@ -762,9 +911,9 @@ export default function AdminDashboardPage() {
             <div className="w-16 h-16 bg-gradient-to-br from-[#0B1B4D] to-blue-600 text-white rounded-2xl flex items-center justify-center text-3xl mx-auto mb-3 shadow-lg">
               🛡️
             </div>
-            <h1 className="text-2xl font-extrabold text-[#0B1B4D]">BodhSetu Admin</h1>
+            <h1 className="text-2xl font-extrabold text-[#0B1B4D]">BodhSetu Staff Console</h1>
             <p className="text-xs font-semibold text-gray-500 mt-1">
-              Authorized Super Admin Console — Password Protected
+              Super Admin &amp; Authorized PYQ Team — Password Protected
             </p>
           </div>
 
@@ -777,14 +926,14 @@ export default function AdminDashboardPage() {
           <form onSubmit={handleAdminLogin} className="space-y-4">
             <div>
               <label className="block text-xs font-extrabold text-gray-700 mb-1.5">
-                Admin Email
+                Staff / Admin Email
               </label>
               <input
                 required
                 type="email"
                 value={loginEmail}
                 onChange={(e) => setLoginEmail(e.target.value)}
-                placeholder="Admin Email"
+                placeholder="Email address"
                 autoComplete="username"
                 className="w-full border border-gray-200 rounded-xl px-3.5 py-3 text-sm font-semibold text-gray-900 outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-50"
               />
@@ -819,7 +968,7 @@ export default function AdminDashboardPage() {
               disabled={isLoggingIn}
               className="w-full bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-extrabold py-3 rounded-xl text-sm shadow-md transition cursor-pointer"
             >
-              {isLoggingIn ? "Verifying..." : "🔐 Sign In to Admin Panel"}
+              {isLoggingIn ? "Verifying..." : "🔐 Sign In to Console"}
             </button>
           </form>
 
@@ -837,19 +986,27 @@ export default function AdminDashboardPage() {
     );
   }
 
-  // ======= SIDEBAR MENU ITEMS =======
-  const navItems: { id: AdminTab; label: string; icon: string; badge?: number }[] = [
-    { id: "dashboard", label: "Dashboard", icon: "🏠" },
-    { id: "books", label: "Free Books", icon: "📚", badge: books.length },
-    { id: "notes", label: "Branch Notes", icon: "📄", badge: notes.length },
-    { id: "pyqs", label: "PYQ Papers", icon: "📝", badge: pyqs.length },
-    { id: "users", label: "Students & Plans", icon: "👥", badge: users.length },
-    { id: "reviews", label: "Student Reviews", icon: "⭐", badge: reviewsCount },
-    { id: "analytics", label: "Analytics", icon: "📊" },
-    { id: "settings", label: "Admin Profile", icon: "⚙️" },
-  ];
+  // ======= ROLE-SCOPED SIDEBAR MENU ITEMS =======
+  const navItems: { id: AdminTab; label: string; icon: string; badge?: number }[] = isSuperAdmin
+    ? [
+        { id: "dashboard", label: "Dashboard", icon: "🏠" },
+        { id: "books", label: "Free Books", icon: "📚", badge: books.length },
+        { id: "notes", label: "Branch Notes", icon: "📄", badge: notes.length },
+        { id: "pyqs", label: "PYQ Papers", icon: "📝", badge: pyqs.length },
+        { id: "users", label: "Students & Plans", icon: "👥", badge: users.length },
+        { id: "members", label: "Team Members", icon: "🛡️", badge: membersCount },
+        { id: "reviews", label: "Student Reviews", icon: "⭐", badge: reviewsCount },
+        { id: "analytics", label: "Analytics", icon: "📊" },
+        { id: "settings", label: "Admin Profile", icon: "⚙️" },
+      ]
+    : [{ id: "pyqs", label: "PYQ Papers", icon: "📝", badge: pyqs.length }];
 
   const selectTab = (tab: AdminTab) => {
+    if (!isSuperAdmin && tab !== "pyqs") {
+      setActiveTab("pyqs");
+      setMobileMenuOpen(false);
+      return;
+    }
     setActiveTab(tab);
     setMobileMenuOpen(false);
     setGlobalSearch("");
@@ -880,7 +1037,9 @@ export default function AdminDashboardPage() {
               </div>
               <div>
                 <h1 className="text-lg font-extrabold tracking-tight leading-none">BodhSetu</h1>
-                <p className="text-[11px] text-blue-200/80 font-semibold mt-0.5">Admin Panel</p>
+                <p className="text-[11px] text-blue-200/80 font-semibold mt-0.5">
+                  {isSuperAdmin ? "Admin Panel" : "PYQ Uploader"}
+                </p>
               </div>
             </div>
             <button
@@ -934,19 +1093,23 @@ export default function AdminDashboardPage() {
           </div>
         </div>
 
-        {/* Bottom Super Admin Card + Logout */}
+        {/* Bottom Staff Card + Logout */}
         <div className="p-4 border-t border-white/10 bg-[#071336]">
           <div className="flex items-center gap-3 mb-3">
             <div className="w-10 h-10 rounded-full bg-amber-400/20 border border-amber-400/50 flex items-center justify-center overflow-hidden shrink-0">
-              {adminAvatar ? (
+              {isSuperAdmin && adminAvatar ? (
                 <img src={adminAvatar} alt="Admin" className="w-full h-full object-cover" />
               ) : (
-                <span className="text-lg">👑</span>
+                <span className="text-lg">{isSuperAdmin ? "👑" : "📝"}</span>
               )}
             </div>
             <div className="min-w-0">
-              <p className="text-xs font-extrabold text-white truncate">{adminName}</p>
-              <p className="text-[10px] text-amber-300 font-bold">Super Admin</p>
+              <p className="text-xs font-extrabold text-white truncate">
+                {isSuperAdmin ? adminName : staffDisplayName || adminEmail}
+              </p>
+              <p className="text-[10px] text-amber-300 font-bold">
+                {isSuperAdmin ? "Super Admin" : "PYQ-Only Member"}
+              </p>
             </div>
           </div>
           <button
@@ -980,7 +1143,11 @@ export default function AdminDashboardPage() {
                   type="text"
                   value={globalSearch}
                   onChange={(e) => setGlobalSearch(e.target.value)}
-                  placeholder="Search anything... (PDF, Student, PYQ)  Ctrl + K"
+                  placeholder={
+                    isSuperAdmin
+                      ? "Search anything... (PDF, Student, PYQ)  Ctrl + K"
+                      : "Search PYQ papers...  Ctrl + K"
+                  }
                   className="w-full bg-[#F3F6FD] border border-slate-200 rounded-full pl-10 pr-4 py-2 text-xs sm:text-sm font-medium text-slate-800 outline-none focus:border-blue-500 focus:bg-white transition"
                 />
 
@@ -995,53 +1162,56 @@ export default function AdminDashboardPage() {
                           No matching records found.
                         </p>
                       )}
-                    {globalResults.users.map((u) => (
-                      <button
-                        key={`u-${u.id}`}
-                        onClick={() => {
-                          setUserSearch(u.email);
-                          selectTab("users");
-                        }}
-                        className="w-full text-left px-3 py-2 rounded-xl hover:bg-blue-50 flex items-center justify-between text-xs cursor-pointer"
-                      >
-                        <span className="font-bold text-slate-800">
-                          👤 {u.name} ({u.email})
-                        </span>
-                        <span className="text-[10px] font-extrabold text-blue-600">
-                          {u.is_premium ? "Premium" : "Free"}
-                        </span>
-                      </button>
-                    ))}
-                    {globalResults.notes.map((n) => (
-                      <button
-                        key={`n-${n.id}`}
-                        onClick={() => {
-                          setNoteSearch(n.title);
-                          selectTab("notes");
-                        }}
-                        className="w-full text-left px-3 py-2 rounded-xl hover:bg-purple-50 flex items-center justify-between text-xs cursor-pointer"
-                      >
-                        <span className="font-bold text-slate-800">📄 {n.title}</span>
-                        <span className="text-[10px] font-extrabold text-purple-600 uppercase">
-                          {n.branch}
-                        </span>
-                      </button>
-                    ))}
-                    {globalResults.books.map((b) => (
-                      <button
-                        key={`b-${b.id}`}
-                        onClick={() => {
-                          setBookSearch(b.title);
-                          selectTab("books");
-                        }}
-                        className="w-full text-left px-3 py-2 rounded-xl hover:bg-indigo-50 flex items-center justify-between text-xs cursor-pointer"
-                      >
-                        <span className="font-bold text-slate-800">📚 {b.title}</span>
-                        <span className="text-[10px] font-extrabold text-indigo-600">
-                          {b.category}
-                        </span>
-                      </button>
-                    ))}
+                    {isSuperAdmin &&
+                      globalResults.users.map((u) => (
+                        <button
+                          key={`u-${u.id}`}
+                          onClick={() => {
+                            setUserSearch(u.email);
+                            selectTab("users");
+                          }}
+                          className="w-full text-left px-3 py-2 rounded-xl hover:bg-blue-50 flex items-center justify-between text-xs cursor-pointer"
+                        >
+                          <span className="font-bold text-slate-800">
+                            👤 {u.name} ({u.email})
+                          </span>
+                          <span className="text-[10px] font-extrabold text-blue-600">
+                            {u.is_premium ? "Premium" : "Free"}
+                          </span>
+                        </button>
+                      ))}
+                    {isSuperAdmin &&
+                      globalResults.notes.map((n) => (
+                        <button
+                          key={`n-${n.id}`}
+                          onClick={() => {
+                            setNoteSearch(n.title);
+                            selectTab("notes");
+                          }}
+                          className="w-full text-left px-3 py-2 rounded-xl hover:bg-purple-50 flex items-center justify-between text-xs cursor-pointer"
+                        >
+                          <span className="font-bold text-slate-800">📄 {n.title}</span>
+                          <span className="text-[10px] font-extrabold text-purple-600">
+                            {formatBranchBadge(n.branch)}
+                          </span>
+                        </button>
+                      ))}
+                    {isSuperAdmin &&
+                      globalResults.books.map((b) => (
+                        <button
+                          key={`b-${b.id}`}
+                          onClick={() => {
+                            setBookSearch(b.title);
+                            selectTab("books");
+                          }}
+                          className="w-full text-left px-3 py-2 rounded-xl hover:bg-indigo-50 flex items-center justify-between text-xs cursor-pointer"
+                        >
+                          <span className="font-bold text-slate-800">📚 {b.title}</span>
+                          <span className="text-[10px] font-extrabold text-indigo-600">
+                            {b.category}
+                          </span>
+                        </button>
+                      ))}
                     {globalResults.pyqs.map((p) => (
                       <button
                         key={`p-${p.id}`}
@@ -1053,7 +1223,7 @@ export default function AdminDashboardPage() {
                       >
                         <span className="font-bold text-slate-800">📝 {p.title}</span>
                         <span className="text-[10px] font-extrabold text-green-600">
-                          {p.branch} • {p.semester}
+                          {formatBranchBadge(p.branch)} • {p.semester}
                         </span>
                       </button>
                     ))}
@@ -1065,35 +1235,46 @@ export default function AdminDashboardPage() {
             {/* Right Controls */}
             <div className="flex items-center gap-2.5">
               <button
-                onClick={() => adminToken && loadAllAdminData(adminToken)}
+                onClick={() => adminToken && loadAllAdminData(adminToken, staffRole)}
                 title="Refresh Live Data"
                 className="w-9 h-9 rounded-full bg-[#F3F6FD] hover:bg-blue-100 text-slate-700 flex items-center justify-center text-sm transition cursor-pointer"
               >
                 🔄
               </button>
-              <button
-                onClick={() => selectTab("settings")}
-                className="flex items-center gap-2 bg-[#F3F6FD] hover:bg-blue-50 pl-1.5 pr-3 py-1.5 rounded-full border border-slate-200 transition cursor-pointer"
-              >
-                <div className="w-7 h-7 rounded-full bg-[#0A1944] text-white flex items-center justify-center text-xs font-extrabold overflow-hidden">
-                  {adminAvatar ? (
-                    <img src={adminAvatar} alt="Admin" className="w-full h-full object-cover" />
-                  ) : (
-                    adminName.charAt(0).toUpperCase()
-                  )}
+              {isSuperAdmin ? (
+                <button
+                  onClick={() => selectTab("settings")}
+                  className="flex items-center gap-2 bg-[#F3F6FD] hover:bg-blue-50 pl-1.5 pr-3 py-1.5 rounded-full border border-slate-200 transition cursor-pointer"
+                >
+                  <div className="w-7 h-7 rounded-full bg-[#0A1944] text-white flex items-center justify-center text-xs font-extrabold overflow-hidden">
+                    {adminAvatar ? (
+                      <img src={adminAvatar} alt="Admin" className="w-full h-full object-cover" />
+                    ) : (
+                      adminName.charAt(0).toUpperCase()
+                    )}
+                  </div>
+                  <span className="hidden sm:inline text-xs font-extrabold text-slate-800">
+                    Admin
+                  </span>
+                </button>
+              ) : (
+                <div className="flex items-center gap-2 bg-indigo-50 pl-1.5 pr-3 py-1.5 rounded-full border border-indigo-200">
+                  <div className="w-7 h-7 rounded-full bg-indigo-600 text-white flex items-center justify-center text-xs font-extrabold">
+                    {(staffDisplayName || adminEmail || "M").charAt(0).toUpperCase()}
+                  </div>
+                  <span className="hidden sm:inline text-xs font-extrabold text-indigo-800">
+                    PYQ Member
+                  </span>
                 </div>
-                <span className="hidden sm:inline text-xs font-extrabold text-slate-800">
-                  Admin
-                </span>
-              </button>
+              )}
             </div>
           </div>
         </header>
 
         {/* Page Body */}
         <main className="p-4 md:p-7 max-w-[1400px] w-full mx-auto space-y-6">
-          {/* ================= 1. DASHBOARD VIEW ================= */}
-          {activeTab === "dashboard" && (
+          {/* ================= 1. DASHBOARD VIEW (SUPER ADMIN ONLY) ================= */}
+          {isSuperAdmin && activeTab === "dashboard" && (
             <>
               {/* Welcome Row + Live Date */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1307,6 +1488,11 @@ export default function AdminDashboardPage() {
                       { icon: "📚", label: "Upload Free Book", action: openCreateBook },
                       { icon: "📝", label: "Upload Free PYQ Paper", action: openCreatePyq },
                       {
+                        icon: "🛡️",
+                        label: `Add / Manage PYQ Team (${membersCount})`,
+                        action: () => selectTab("members"),
+                      },
+                      {
                         icon: "👥",
                         label: "Manage Students & Premium",
                         action: () => selectTab("users"),
@@ -1381,8 +1567,8 @@ export default function AdminDashboardPage() {
             </>
           )}
 
-          {/* ================= 2. BOOKS MANAGER ================= */}
-          {activeTab === "books" && (
+          {/* ================= 2. BOOKS MANAGER (SUPER ADMIN ONLY) ================= */}
+          {isSuperAdmin && activeTab === "books" && (
             <div className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/80 shadow-sm space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
@@ -1473,8 +1659,8 @@ export default function AdminDashboardPage() {
             </div>
           )}
 
-          {/* ================= 3. BRANCH NOTES MANAGER ================= */}
-          {activeTab === "notes" && (
+          {/* ================= 3. BRANCH NOTES MANAGER (SUPER ADMIN ONLY) ================= */}
+          {isSuperAdmin && activeTab === "notes" && (
             <div className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/80 shadow-sm space-y-4">
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                 <div>
@@ -1482,7 +1668,7 @@ export default function AdminDashboardPage() {
                     📄 Branch Notes ({notes.length})
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Free Short Notes + ₹19 Private HD Detailed Notes
+                    Free Short Notes + ₹19 Private HD Detailed Notes (Multi-Branch Supported)
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -1538,8 +1724,13 @@ export default function AdminDashboardPage() {
                     {filteredNotes.map((note) => (
                       <tr key={note.id} className="hover:bg-slate-50">
                         <td className="py-3 px-2 font-extrabold text-slate-900">{note.title}</td>
-                        <td className="py-3 px-2 uppercase font-bold text-slate-700">
-                          {note.branch}
+                        <td className="py-3 px-2">
+                          <span
+                            title={String(note.branch || "").toUpperCase()}
+                            className="inline-block bg-slate-100 text-slate-700 font-bold px-2.5 py-1 rounded-full text-[10px]"
+                          >
+                            {formatBranchBadge(note.branch)}
+                          </span>
                         </td>
                         <td className="py-3 px-2">
                           {note.is_premium ? (
@@ -1585,116 +1776,164 @@ export default function AdminDashboardPage() {
             </div>
           )}
 
-          {/* ================= 4. PYQ PAPERS MANAGER ================= */}
+          {/* ================= 4. PYQ PAPERS MANAGER (SUPER ADMIN + PYQ MEMBERS) ================= */}
           {activeTab === "pyqs" && (
-            <div className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/80 shadow-sm space-y-4">
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-xl font-extrabold text-[#0A1944]">
-                    📝 PYQ Papers ({pyqs.length})
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    MP Colleges (RGPV, UIT, SOIT, MANIT, etc.) — 100% Free
-                  </p>
+            <div className="space-y-4">
+              {!isSuperAdmin && (
+                <div className="bg-indigo-50 border border-indigo-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-indigo-900">
+                  <div>
+                    <p className="font-extrabold text-sm text-[#0A1944]">
+                      📝 Welcome, {staffDisplayName || adminEmail} (PYQ Uploader)
+                    </p>
+                    <p className="mt-0.5 text-indigo-800/90">
+                      Aap naye PYQ upload kar sakte hain aur sirf apne upload kiye hue PYQ edit kar
+                      sakte hain. Delete aur baaki admin controls restricted hain.
+                    </p>
+                  </div>
+                  <div className="bg-white border border-indigo-200 px-3.5 py-2 rounded-xl font-extrabold text-indigo-700 shrink-0">
+                    Your Uploads: {myPyqCount} PDFs
+                  </div>
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  <input
-                    type="text"
-                    value={pyqSearch}
-                    onChange={(e) => setPyqSearch(e.target.value)}
-                    placeholder="🔍 Search PYQ..."
-                    className="bg-[#F3F6FD] border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-semibold outline-none focus:border-blue-500"
-                  />
-                  <select
-                    value={pyqCollegeFilter}
-                    onChange={(e) => setPyqCollegeFilter(e.target.value)}
-                    className="bg-[#F3F6FD] border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold outline-none"
-                  >
-                    <option value="all">All MP Colleges</option>
-                    {MP_COLLEGES.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    value={pyqBranchFilter}
-                    onChange={(e) => setPyqBranchFilter(e.target.value)}
-                    className="bg-[#F3F6FD] border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold outline-none"
-                  >
-                    <option value="all">All Branches</option>
-                    {BRANCHES.map((b) => (
-                      <option key={b.label} value={b.label}>
-                        {b.label}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    onClick={openCreatePyq}
-                    className="bg-green-600 hover:bg-green-700 text-white text-xs font-extrabold px-4 py-2 rounded-xl shadow-sm cursor-pointer"
-                  >
-                    + Upload PYQ
-                  </button>
-                </div>
-              </div>
+              )}
 
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-slate-500">
-                      <th className="py-3 px-2">Paper Title</th>
-                      <th className="py-3 px-2">College</th>
-                      <th className="py-3 px-2">Branch / Sem</th>
-                      <th className="py-3 px-2">Year / Code</th>
-                      <th className="py-3 px-2 text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {filteredPyqs.map((pyq) => (
-                      <tr key={pyq.id} className="hover:bg-slate-50">
-                        <td className="py-3 px-2 font-extrabold text-slate-900">{pyq.title}</td>
-                        <td className="py-3 px-2 font-semibold text-slate-700">
-                          {collegeNameById(pyq.college_id)}
-                        </td>
-                        <td className="py-3 px-2">
-                          <span className="bg-purple-50 text-purple-700 font-bold px-2 py-0.5 rounded-full text-[10px]">
-                            {pyq.branch} • {pyq.semester}
-                          </span>
-                        </td>
-                        <td className="py-3 px-2 text-slate-500 font-semibold">
-                          {[pyq.subject_code, pyq.exam_year].filter(Boolean).join(" • ") || "-"}
-                        </td>
-                        <td className="py-3 px-2 text-right space-x-1.5 whitespace-nowrap">
-                          <button
-                            onClick={() => openEditPyq(pyq)}
-                            className="text-blue-700 bg-blue-50 hover:bg-blue-600 hover:text-white font-bold px-2.5 py-1.5 rounded-lg transition cursor-pointer"
-                          >
-                            ✏️ Edit
-                          </button>
-                          <button
-                            onClick={() => handleDeletePyq(pyq.id)}
-                            className="text-red-600 bg-red-50 hover:bg-red-600 hover:text-white font-bold px-2.5 py-1.5 rounded-lg transition cursor-pointer"
-                          >
-                            🗑️ Delete
-                          </button>
-                        </td>
+              <div className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/80 shadow-sm space-y-4">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-xl font-extrabold text-[#0A1944]">
+                      📝 PYQ Papers ({pyqs.length})
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      MP Colleges (RGPV, UIT, SOIT, MANIT, etc.) — 100% Free &amp; Multi-Branch
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <input
+                      type="text"
+                      value={pyqSearch}
+                      onChange={(e) => setPyqSearch(e.target.value)}
+                      placeholder="🔍 Search PYQ..."
+                      className="bg-[#F3F6FD] border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-semibold outline-none focus:border-blue-500"
+                    />
+                    <select
+                      value={pyqCollegeFilter}
+                      onChange={(e) => setPyqCollegeFilter(e.target.value)}
+                      className="bg-[#F3F6FD] border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold outline-none"
+                    >
+                      <option value="all">All MP Colleges</option>
+                      {MP_COLLEGES.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={pyqBranchFilter}
+                      onChange={(e) => setPyqBranchFilter(e.target.value)}
+                      className="bg-[#F3F6FD] border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold outline-none"
+                    >
+                      <option value="all">All Branches</option>
+                      {BRANCHES.map((b) => (
+                        <option key={b.label} value={b.label}>
+                          {b.label}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      onClick={openCreatePyq}
+                      className="bg-green-600 hover:bg-green-700 text-white text-xs font-extrabold px-4 py-2 rounded-xl shadow-sm cursor-pointer"
+                    >
+                      + Upload PYQ
+                    </button>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-slate-500">
+                        <th className="py-3 px-2">Paper Title</th>
+                        <th className="py-3 px-2">College</th>
+                        <th className="py-3 px-2">Branch / Sem</th>
+                        <th className="py-3 px-2">Year / Code</th>
+                        <th className="py-3 px-2">Uploaded By</th>
+                        <th className="py-3 px-2 text-right">Actions</th>
                       </tr>
-                    ))}
-                    {filteredPyqs.length === 0 && (
-                      <tr>
-                        <td colSpan={5} className="py-10 text-center text-slate-400 font-bold">
-                          No PYQs uploaded yet for this filter.
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredPyqs.map((pyq) => {
+                        const editable = canEditPyq(pyq);
+                        const isMine =
+                          String(pyq.uploaded_by || "").trim().toLowerCase() ===
+                          adminEmail.trim().toLowerCase();
+                        return (
+                          <tr key={pyq.id} className="hover:bg-slate-50">
+                            <td className="py-3 px-2 font-extrabold text-slate-900">{pyq.title}</td>
+                            <td className="py-3 px-2 font-semibold text-slate-700">
+                              {collegeNameById(pyq.college_id)}
+                            </td>
+                            <td className="py-3 px-2">
+                              <span
+                                title={String(pyq.branch || "").toUpperCase()}
+                                className="bg-purple-50 text-purple-700 font-bold px-2 py-0.5 rounded-full text-[10px]"
+                              >
+                                {formatBranchBadge(pyq.branch)} • {pyq.semester}
+                              </span>
+                            </td>
+                            <td className="py-3 px-2 text-slate-500 font-semibold">
+                              {[pyq.subject_code, pyq.exam_year].filter(Boolean).join(" • ") || "-"}
+                            </td>
+                            <td className="py-3 px-2">
+                              <span
+                                className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                  isMine
+                                    ? "bg-emerald-50 text-emerald-700"
+                                    : "bg-slate-100 text-slate-600"
+                                }`}
+                              >
+                                {isMine ? "You" : pyq.uploaded_by || "Admin"}
+                              </span>
+                            </td>
+                            <td className="py-3 px-2 text-right space-x-1.5 whitespace-nowrap">
+                              {editable ? (
+                                <button
+                                  onClick={() => openEditPyq(pyq)}
+                                  className="text-blue-700 bg-blue-50 hover:bg-blue-600 hover:text-white font-bold px-2.5 py-1.5 rounded-lg transition cursor-pointer"
+                                >
+                                  ✏️ Edit
+                                </button>
+                              ) : (
+                                <span className="text-[10px] font-bold text-slate-400 px-2">
+                                  🔒 Locked
+                                </span>
+                              )}
+                              {isSuperAdmin && (
+                                <button
+                                  onClick={() => handleDeletePyq(pyq.id)}
+                                  className="text-red-600 bg-red-50 hover:bg-red-600 hover:text-white font-bold px-2.5 py-1.5 rounded-lg transition cursor-pointer"
+                                >
+                                  🗑️ Delete
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      {filteredPyqs.length === 0 && (
+                        <tr>
+                          <td colSpan={6} className="py-10 text-center text-slate-400 font-bold">
+                            No PYQs uploaded yet for this filter.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           )}
 
-          {/* ================= 5. STUDENTS & SUBSCRIPTIONS ================= */}
-          {activeTab === "users" && (
+          {/* ================= 5. STUDENTS & SUBSCRIPTIONS (SUPER ADMIN ONLY) ================= */}
+          {isSuperAdmin && activeTab === "users" && (
             <div className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/80 shadow-sm space-y-4">
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                 <div>
@@ -1808,8 +2047,13 @@ export default function AdminDashboardPage() {
             </div>
           )}
 
-          {/* ================= 5.5 STUDENT REVIEWS & RATINGS ================= */}
-          {activeTab === "reviews" && (
+          {/* ================= 5.2 TEAM MEMBERS (PYQ-ONLY ACCESS — SUPER ADMIN ONLY) ================= */}
+          {isSuperAdmin && activeTab === "members" && adminToken && (
+            <AdminTeamMembersPanel apiBase={API_BASE} adminToken={adminToken} />
+          )}
+
+          {/* ================= 5.5 STUDENT REVIEWS & RATINGS (SUPER ADMIN ONLY) ================= */}
+          {isSuperAdmin && activeTab === "reviews" && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
@@ -1825,8 +2069,8 @@ export default function AdminDashboardPage() {
             </div>
           )}
 
-          {/* ================= 6. LIVE ANALYTICS TAB ================= */}
-          {activeTab === "analytics" && adminToken && (
+          {/* ================= 6. LIVE ANALYTICS TAB (SUPER ADMIN ONLY) ================= */}
+          {isSuperAdmin && activeTab === "analytics" && adminToken && (
             <AdminAnalyticsView
               adminToken={adminToken}
               totalUsers={overview.total_users}
@@ -1835,8 +2079,8 @@ export default function AdminDashboardPage() {
             />
           )}
 
-          {/* ================= 7. ADMIN PROFILE & SECURITY SETTINGS ================= */}
-          {activeTab === "settings" && (
+          {/* ================= 7. ADMIN PROFILE & SECURITY SETTINGS (SUPER ADMIN ONLY) ================= */}
+          {isSuperAdmin && activeTab === "settings" && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
               <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-sm">
                 <h2 className="text-lg font-extrabold text-[#0A1944] mb-1">⚙️ Admin Profile</h2>
@@ -1913,7 +2157,10 @@ export default function AdminDashboardPage() {
                     ✅ Brute-Force Rate Limiting (5 failed attempts = 15 min lock)
                   </div>
                   <div className="p-3 rounded-xl bg-green-50 border border-green-200 text-green-800">
-                    ✅ Signed HMAC-SHA256 Admin Token (7-day expiry)
+                    ✅ Signed HMAC-SHA256 Staff &amp; Admin Tokens (7-day expiry)
+                  </div>
+                  <div className="p-3 rounded-xl bg-green-50 border border-green-200 text-green-800">
+                    ✅ Role-Locked PYQ Team Access (PBKDF2 Password Hash + Instant Kill-Switch)
                   </div>
                   <div className="p-3 rounded-xl bg-green-50 border border-green-200 text-green-800">
                     ✅ PDF Magic-Header Verification &amp; Private Premium Folder
@@ -1925,8 +2172,8 @@ export default function AdminDashboardPage() {
         </main>
       </div>
 
-      {/* ================= BOOK MODAL ================= */}
-      {showBookModal && (
+      {/* ================= BOOK MODAL (SUPER ADMIN ONLY) ================= */}
+      {isSuperAdmin && showBookModal && (
         <div
           className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
           onClick={() => setShowBookModal(false)}
@@ -1968,7 +2215,6 @@ export default function AdminDashboardPage() {
                   ))}
                 </select>
               </div>
-              
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
                   Author Name
@@ -1981,7 +2227,6 @@ export default function AdminDashboardPage() {
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
               </div>
-
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
                   Book Description
@@ -2051,8 +2296,8 @@ export default function AdminDashboardPage() {
         </div>
       )}
 
-      {/* ================= BRANCH NOTE MODAL ================= */}
-      {showNoteModal && (
+      {/* ================= BRANCH NOTE MODAL (SUPER ADMIN ONLY) ================= */}
+      {isSuperAdmin && showNoteModal && (
         <div
           className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
           onClick={() => setShowNoteModal(false)}
@@ -2080,26 +2325,26 @@ export default function AdminDashboardPage() {
                   placeholder="e.g. DBMS Full HD Unit 1-5"
                   className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-semibold outline-none focus:border-blue-500"
                 />
-              <div>
-                  <BranchMultiSelect
-                    value={noteBranch}
-                    onChange={setNoteBranch}
-                  />
-                </div>
-                  {!editingNote && (
-                    <div>
-                      <label className="block text-xs font-bold text-gray-700 mb-1">Type</label>
-                      <select
-                        value={noteType}
-                        onChange={(e) => setNoteType(e.target.value as "free" | "premium")}
-                        className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-bold bg-white"
-                      >
-                        <option value="free">Free Short Notes</option>
-                        <option value="premium">Premium HD (₹19)</option>
-                      </select>
-                    </div>
-                  )}
               </div>
+
+              <div>
+                <BranchMultiSelect value={noteBranch} onChange={setNoteBranch} />
+              </div>
+
+              {!editingNote && (
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">Type</label>
+                  <select
+                    value={noteType}
+                    onChange={(e) => setNoteType(e.target.value as "free" | "premium")}
+                    className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-bold bg-white"
+                  >
+                    <option value="free">Free Short Notes</option>
+                    <option value="premium">Premium HD (₹19)</option>
+                  </select>
+                </div>
+              )}
+
               <div className="flex gap-3">
                 <div className="flex-1">
                   <label className="block text-xs font-bold text-gray-700 mb-1">
@@ -2127,6 +2372,7 @@ export default function AdminDashboardPage() {
                   </div>
                 )}
               </div>
+
               {editingNote && (
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1">
@@ -2141,6 +2387,7 @@ export default function AdminDashboardPage() {
                   />
                 </div>
               )}
+
               <div className="flex gap-3">
                 <label className="flex-1 border-2 border-dashed border-gray-300 rounded-xl p-3.5 text-center cursor-pointer hover:bg-gray-50">
                   <input
@@ -2171,6 +2418,7 @@ export default function AdminDashboardPage() {
                   </span>
                 </label>
               </div>
+
               <button
                 disabled={savingNote}
                 className="w-full bg-[#1A65F1] hover:bg-blue-700 text-white font-extrabold p-3 rounded-xl text-sm cursor-pointer"
@@ -2186,7 +2434,7 @@ export default function AdminDashboardPage() {
         </div>
       )}
 
-      {/* ================= PYQ MODAL ================= */}
+      {/* ================= PYQ MODAL (SUPER ADMIN + PYQ MEMBERS) ================= */}
       {showPyqModal && (
         <div
           className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
@@ -2216,6 +2464,7 @@ export default function AdminDashboardPage() {
                   className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-semibold outline-none focus:border-green-500"
                 />
               </div>
+
               {!editingPyq && (
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1">
@@ -2234,36 +2483,26 @@ export default function AdminDashboardPage() {
                   </select>
                 </div>
               )}
-              <div className="flex gap-3">
-                <div className="flex-1">
-                  <label className="block text-xs font-bold text-gray-700 mb-1">Branch</label>
-                  <select
-                    value={pyqBranch}
-                    onChange={(e) => setPyqBranch(e.target.value)}
-                    className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-bold bg-white"
-                  >
-                    {BRANCHES.map((b) => (
-                      <option key={b.label} value={b.label}>
-                        {b.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="flex-1">
-                  <label className="block text-xs font-bold text-gray-700 mb-1">Semester</label>
-                  <select
-                    value={pyqSemester}
-                    onChange={(e) => setPyqSemester(e.target.value)}
-                    className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-bold bg-white"
-                  >
-                    {SEMESTERS.map((s) => (
-                      <option key={s} value={s}>
-                        {s}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+
+              <div>
+                <BranchMultiSelect value={pyqBranch} onChange={setPyqBranch} uppercase />
               </div>
+
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Semester</label>
+                <select
+                  value={pyqSemester}
+                  onChange={(e) => setPyqSemester(e.target.value)}
+                  className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-bold bg-white"
+                >
+                  {SEMESTERS.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               <div className="flex gap-3">
                 <div className="flex-1">
                   <label className="block text-xs font-bold text-gray-700 mb-1">
@@ -2288,6 +2527,7 @@ export default function AdminDashboardPage() {
                   />
                 </div>
               </div>
+
               <label className="block border-2 border-dashed border-green-300 rounded-xl p-4 text-center cursor-pointer hover:bg-green-50/40">
                 <input
                   type="file"
@@ -2304,6 +2544,7 @@ export default function AdminDashboardPage() {
                     : "Select PYQ PDF (Required)"}
                 </span>
               </label>
+
               <button
                 disabled={savingPyq}
                 className="w-full bg-green-600 hover:bg-green-700 text-white font-extrabold p-3 rounded-xl text-sm cursor-pointer"
