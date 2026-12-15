@@ -1284,6 +1284,22 @@ export default function DashboardPage() {
               </span>
             )}
           </button>
+          <a
+          href="/topics"
+          className={`w-full flex items-center ${
+            isSidebarOpen ? "gap-3 px-5" : "justify-center"
+          } py-3 rounded-xl font-semibold transition-all bg-transparent text-gray-600 hover:bg-purple-50 hover:text-purple-700`}
+        >
+          <span className="text-xl">📘</span>
+          {isSidebarOpen && (
+            <span className="flex items-center justify-between flex-1">
+              <span>Topics & Guides</span>
+              <span className="text-[9px] font-extrabold bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded-full">
+                NEW
+              </span>
+            </span>
+          )}
+        </a>
         </nav>
       </aside>
 
@@ -1733,11 +1749,15 @@ export default function DashboardPage() {
                     <option value="Psychology">Psychology</option>
                     <option value="Self Growth">Self Growth</option>
                     <option value="Finance">Finance</option>
-                    <option value="Love & Relationships">
-                      Love &amp; Relationships
-                    </option>
-                    <option value="Life Philosophy">Life Philosophy</option>
-                    <option value="Finance">Novel</option>
+                    <option value="Love & Relationships">Love &amp; Relationships</option>
+                    <option value="Hindi Novels">Hindi Novels</option>
+                    <option value="English Novels">English Novels</option>
+                    <option value="Short Stories">Short Stories</option>
+                    <option value="Spirituality & Philosophy">Spirituality &amp; Philosophy</option>
+                    <option value="Biography">Biography</option>
+                    <option value="Mystery & Thriller">Mystery &amp; Thriller</option>
+                    <option value="Poetry & Shayari">Poetry &amp; Shayari</option>
+                    <option value="History & Mythology">History &amp; Mythology</option>
                   </select>
                 </div>
                 <div className="flex-1">
