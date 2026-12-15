@@ -65,7 +65,6 @@ const BRANCH_ITEMS = [
     },
 ];
 
-// Short-forms and common student search terms
 const SUBJECT_SYNONYMS: Record<string, string[]> = {
     dbms: ["dbms", "database", "database management", "sql"],
     database: ["database", "dbms", "sql"],
@@ -105,6 +104,7 @@ const NOTE_INTENT_WORDS = new Set([
     "handwriting",
     "handwritting",
     "hd",
+    "premium",
     "pdf",
     "pdfs",
     "branch",
@@ -229,14 +229,19 @@ function parseSearchQuery(rawQuery: string): {
     normalized: string;
     coreTokens: string[];
     intent: SearchIntent;
+    wantsPremiumNotes: boolean;
 } {
     const normalized = normalizeText(rawQuery);
     const rawTokens = normalized.split(" ").filter(Boolean);
 
     let intent: SearchIntent = null;
+    let wantsPremiumNotes = false;
     const coreTokens: string[] = [];
 
     for (const token of rawTokens) {
+        if (token === "hd" || token === "premium") {
+            wantsPremiumNotes = true;
+        }
         if (NOTE_INTENT_WORDS.has(token)) {
             if (!intent) intent = "notes";
             continue;
@@ -259,7 +264,7 @@ function parseSearchQuery(rawQuery: string): {
         coreTokens.push(token);
     }
 
-    return { normalized, coreTokens, intent };
+    return { normalized, coreTokens, intent, wantsPremiumNotes };
 }
 
 function scoreTextMatch(haystackRaw: string, normalizedQuery: string, coreTokens: string[]): number {
@@ -282,7 +287,11 @@ function scoreTextMatch(haystackRaw: string, normalizedQuery: string, coreTokens
         for (const variant of variants) {
             if (haystack === variant) {
                 bestTokenScore = Math.max(bestTokenScore, 8);
-            } else if (haystack.includes(` ${variant} `) || haystack.startsWith(`${variant} `) || haystack.endsWith(` ${variant}`)) {
+            } else if (
+                haystack.includes(` ${variant} `) ||
+                haystack.startsWith(`${variant} `) ||
+                haystack.endsWith(` ${variant}`)
+            ) {
                 bestTokenScore = Math.max(bestTokenScore, 6);
             } else if (haystack.includes(variant)) {
                 bestTokenScore = Math.max(bestTokenScore, 4);
@@ -295,7 +304,6 @@ function scoreTextMatch(haystackRaw: string, normalizedQuery: string, coreTokens
         }
     }
 
-    // Require at least one core token match; bonus when all core tokens match
     if (matchedCount === 0) return 0;
     if (matchedCount === coreTokens.length) score += 4;
 
@@ -320,7 +328,6 @@ export default function GlobalSearchBar({
     const [subjects, setSubjects] = useState<SearchSubject[]>([]);
     const [topics, setTopics] = useState<SearchTopic[]>([]);
 
-    // Lazy-fetch once when user focuses search bar (keeps initial page load super fast)
     const ensureDataLoaded = async () => {
         if (hasLoadedRef.current) return;
         hasLoadedRef.current = true;
@@ -360,7 +367,6 @@ export default function GlobalSearchBar({
         }
     };
 
-    // Close dropdown on outside click or Escape, focus on Ctrl+K
     useEffect(() => {
         const handleClickOutside = (e: MouseEvent) => {
             if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
@@ -386,100 +392,104 @@ export default function GlobalSearchBar({
     }, []);
 
     const results = useMemo(() => {
-        const { normalized, coreTokens, intent } = parseSearchQuery(query);
+        const { normalized, coreTokens, intent, wantsPremiumNotes } = parseSearchQuery(query);
         if (!normalized) return null;
 
-        // If user searched ONLY a category word like "notes", "pyq", "books", or "topics"
         const intentOnly = coreTokens.length === 0 && intent !== null;
 
-        const matchedBooks = intentOnly && intent === "books"
-            ? books.slice(0, 6)
-            : books
-                  .map((b) => ({
-                      item: b,
+        const matchedBooks =
+            intentOnly && intent === "books"
+                ? books.slice(0, 6)
+                : books
+                      .map((b) => ({
+                          item: b,
+                          score: scoreTextMatch(
+                              `${b.title || ""} ${b.category || ""}`,
+                              normalized,
+                              coreTokens
+                          ),
+                      }))
+                      .filter((x) => x.score > 0)
+                      .sort((a, b) => b.score - a.score)
+                      .slice(0, 5)
+                      .map((x) => x.item);
+
+        const matchedBranches =
+            intentOnly && intent === "notes"
+                ? BRANCH_ITEMS
+                : BRANCH_ITEMS.map((br) => ({
+                      item: br,
                       score: scoreTextMatch(
-                          `${b.title || ""} ${b.category || ""}`,
+                          `${br.label} ${br.slug} ${br.keywords}`,
                           normalized,
                           coreTokens
                       ),
                   }))
-                  .filter((x) => x.score > 0)
-                  .sort((a, b) => b.score - a.score)
-                  .slice(0, 5)
-                  .map((x) => x.item);
+                      .filter((x) => x.score > 0)
+                      .sort((a, b) => b.score - a.score)
+                      .slice(0, 4)
+                      .map((x) => x.item);
 
-        const matchedBranches = intentOnly && intent === "notes"
-            ? BRANCH_ITEMS
-            : BRANCH_ITEMS.map((br) => ({
-                  item: br,
-                  score: scoreTextMatch(
-                      `${br.label} ${br.slug} ${br.keywords}`,
-                      normalized,
-                      coreTokens
-                  ),
-              }))
-                  .filter((x) => x.score > 0)
-                  .sort((a, b) => b.score - a.score)
-                  .slice(0, 4)
-                  .map((x) => x.item);
+        const matchedPyqs =
+            intentOnly && intent === "pyqs"
+                ? pyqs.slice(0, 6)
+                : pyqs
+                      .map((p) => ({
+                          item: p,
+                          score: scoreTextMatch(
+                              `${p.title || ""} ${p.branch || ""} ${p.subject_code || ""} ${p.exam_year || ""} ${p.semester || ""}`,
+                              normalized,
+                              coreTokens
+                          ),
+                      }))
+                      .filter((x) => x.score > 0)
+                      .sort((a, b) => b.score - a.score)
+                      .slice(0, 5)
+                      .map((x) => x.item);
 
-        const matchedPyqs = intentOnly && intent === "pyqs"
-            ? pyqs.slice(0, 6)
-            : pyqs
-                  .map((p) => ({
-                      item: p,
-                      score: scoreTextMatch(
-                          `${p.title || ""} ${p.branch || ""} ${p.subject_code || ""} ${p.exam_year || ""} ${p.semester || ""}`,
-                          normalized,
-                          coreTokens
-                      ),
-                  }))
-                  .filter((x) => x.score > 0)
-                  .sort((a, b) => b.score - a.score)
-                  .slice(0, 5)
-                  .map((x) => x.item);
+        const matchedSubjects =
+            intentOnly && intent === "topics"
+                ? subjects.slice(0, 5)
+                : subjects
+                      .map((s) => ({
+                          item: s,
+                          score: scoreTextMatch(
+                              `${s.title || ""} ${s.category || ""} ${s.description || ""}`,
+                              normalized,
+                              coreTokens
+                          ),
+                      }))
+                      .filter((x) => x.score > 0)
+                      .sort((a, b) => b.score - a.score)
+                      .slice(0, 4)
+                      .map((x) => x.item);
 
-        const matchedSubjects = intentOnly && intent === "topics"
-            ? subjects.slice(0, 5)
-            : subjects
-                  .map((s) => ({
-                      item: s,
-                      score: scoreTextMatch(
-                          `${s.title || ""} ${s.category || ""} ${s.description || ""}`,
-                          normalized,
-                          coreTokens
-                      ),
-                  }))
-                  .filter((x) => x.score > 0)
-                  .sort((a, b) => b.score - a.score)
-                  .slice(0, 4)
-                  .map((x) => x.item);
+        const matchedTopics =
+            intentOnly && intent === "topics"
+                ? topics.filter((t) => t.slug && t.subjectSlug).slice(0, 5)
+                : topics
+                      .filter((t) => t.slug && t.subjectSlug)
+                      .map((t) => ({
+                          item: t,
+                          score: scoreTextMatch(
+                              `${t.title || ""} ${t.subjectTitle || ""}`,
+                              normalized,
+                              coreTokens
+                          ),
+                      }))
+                      .filter((x) => x.score > 0)
+                      .sort((a, b) => b.score - a.score)
+                      .slice(0, 5)
+                      .map((x) => x.item);
 
-        const matchedTopics = intentOnly && intent === "topics"
-            ? topics.filter((t) => t.slug && t.subjectSlug).slice(0, 5)
-            : topics
-                  .filter((t) => t.slug && t.subjectSlug)
-                  .map((t) => ({
-                      item: t,
-                      score: scoreTextMatch(
-                          `${t.title || ""} ${t.subjectTitle || ""}`,
-                          normalized,
-                          coreTokens
-                      ),
-                  }))
-                  .filter((x) => x.score > 0)
-                  .sort((a, b) => b.score - a.score)
-                  .slice(0, 5)
-                  .map((x) => x.item);
-
-        // Prioritize the section that matches what the student asked for
         let sectionOrder: Array<"notes" | "topics" | "pyqs" | "books"> = [
-            "notes",
             "topics",
+            "notes",
             "pyqs",
             "books",
         ];
-        if (intent === "pyqs") sectionOrder = ["pyqs", "notes", "topics", "books"];
+        if (intent === "notes") sectionOrder = ["notes", "topics", "pyqs", "books"];
+        else if (intent === "pyqs") sectionOrder = ["pyqs", "notes", "topics", "books"];
         else if (intent === "books") sectionOrder = ["books", "notes", "topics", "pyqs"];
         else if (intent === "topics") sectionOrder = ["topics", "notes", "pyqs", "books"];
 
@@ -497,6 +507,7 @@ export default function GlobalSearchBar({
             subjects: matchedSubjects,
             topics: matchedTopics,
             sectionOrder,
+            wantsPremiumNotes,
             total,
         };
     }, [query, books, pyqs, subjects, topics]);
@@ -548,6 +559,45 @@ export default function GlobalSearchBar({
         setIsOpen(true);
         ensureDataLoaded();
         inputRef.current?.focus();
+    };
+
+    // Pressing Enter opens the #1 matched result immediately
+    const handleEnterSubmit = () => {
+        if (!results || results.total === 0) {
+            setIsOpen(true);
+            return;
+        }
+
+        for (const section of results.sectionOrder) {
+            if (section === "notes" && results.branches.length > 0) {
+                const topBranch = results.branches[0];
+                handleBranchNavigate(
+                    topBranch.slug,
+                    topBranch.label,
+                    results.wantsPremiumNotes ? "premium" : "free"
+                );
+                return;
+            }
+            if (section === "topics") {
+                if (results.subjects.length > 0) {
+                    handleTopicNavigate(`/topics/${results.subjects[0].slug}`);
+                    return;
+                }
+                if (results.topics.length > 0) {
+                    const topTopic = results.topics[0];
+                    handleTopicNavigate(`/topics/${topTopic.subjectSlug}/${topTopic.slug}`);
+                    return;
+                }
+            }
+            if (section === "pyqs" && results.pyqs.length > 0) {
+                handlePyqNavigate(results.pyqs[0]);
+                return;
+            }
+            if (section === "books" && results.books.length > 0) {
+                handleBookClick(results.books[0], "open");
+                return;
+            }
+        }
     };
 
     const renderSection = (section: "notes" | "topics" | "pyqs" | "books") => {
@@ -749,7 +799,7 @@ export default function GlobalSearchBar({
     };
 
     return (
-        <div ref={containerRef} className="relative w-full max-w-md">
+        <div ref={containerRef} className="relative w-full max-w-md z-50">
             <div className="relative flex items-center">
                 <span className="absolute left-3.5 text-gray-400 text-sm pointer-events-none">
                     🔍
@@ -765,6 +815,12 @@ export default function GlobalSearchBar({
                     onChange={(e) => {
                         setQuery(e.target.value);
                         setIsOpen(true);
+                    }}
+                    onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                            e.preventDefault();
+                            handleEnterSubmit();
+                        }
                     }}
                     placeholder="Search DBMS, Compiler, PYQ, Books..."
                     className="w-full bg-slate-100/90 hover:bg-slate-100 focus:bg-white border border-transparent focus:border-purple-400 rounded-full pl-9 pr-14 py-2 text-xs sm:text-sm font-medium text-gray-800 outline-none transition shadow-sm"
@@ -787,9 +843,9 @@ export default function GlobalSearchBar({
                 )}
             </div>
 
-            {/* Dropdown: Quick Guide for New Users (when input is empty) */}
+            {/* Dropdown: Quick Guide for New Users */}
             {isOpen && query.trim().length === 0 && (
-                <div className="absolute top-12 left-0 right-0 bg-white rounded-2xl shadow-2xl border border-gray-100 p-3.5 z-50 space-y-3.5">
+                <div className="absolute top-12 left-0 right-0 bg-white rounded-2xl shadow-2xl border border-gray-100 p-3.5 z-[100] space-y-3.5">
                     <div>
                         <p className="text-[10px] font-extrabold uppercase tracking-wider text-gray-400 px-1 mb-2">
                             ✨ Explore BodhSetu
@@ -886,7 +942,7 @@ export default function GlobalSearchBar({
 
             {/* Live Dropdown Results */}
             {isOpen && query.trim().length > 0 && (
-                <div className="absolute top-12 left-0 right-0 bg-white rounded-2xl shadow-2xl border border-gray-100 p-3 z-50 max-h-[70vh] overflow-y-auto space-y-3">
+                <div className="absolute top-12 left-0 right-0 bg-white rounded-2xl shadow-2xl border border-gray-100 p-3 z-[100] max-h-[70vh] overflow-y-auto space-y-3">
                     {isLoading && (!results || results.total === 0) ? (
                         <div className="py-5 text-center text-xs font-bold text-gray-400">
                             Searching BodhSetu...
@@ -931,6 +987,10 @@ export default function GlobalSearchBar({
                     ) : (
                         <>
                             {results?.sectionOrder.map((section) => renderSection(section))}
+                            <div className="pt-2 border-t border-gray-100 flex items-center justify-between text-[10px] font-semibold text-gray-400 px-1">
+                                <span>Press Enter ↵ to open top result</span>
+                                <span>Esc to close</span>
+                            </div>
                         </>
                     )}
                 </div>

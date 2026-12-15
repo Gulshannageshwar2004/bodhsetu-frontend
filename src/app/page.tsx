@@ -1305,7 +1305,7 @@ export default function DashboardPage() {
       </aside>
 
       <div className="flex-1 flex flex-col h-full overflow-hidden bg-[#F4F7FE] transition-all duration-300">
-        <header className="h-20 bg-white/80 backdrop-blur-md flex items-center justify-between gap-3 px-4 md:px-8 flex-shrink-0 z-10 border-b border-white/50 shadow-[0_2px_10px_rgba(0,0,0,0.01)]">
+        <header className="relative z-40 h-20 bg-white/80 backdrop-blur-md flex items-center justify-between gap-3 px-4 md:px-8 flex-shrink-0 z-10 border-b border-white/50 shadow-[0_2px_10px_rgba(0,0,0,0.01)]">
           {/* Left: Mobile Menu + Top Tabs */}
           <div className="flex items-center shrink-0">
             <button
