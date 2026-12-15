@@ -11,6 +11,7 @@ import {
   executePdfAction,
 } from "../utils/pendingAction";
 import { ReviewModal } from "../components/ReviewFeedbackSystem";
+import GlobalSearchBar from "../components/GlobalSearchBar";
 
 const API_BASE = "https://api.bodhsetu.in";
 
@@ -1364,16 +1365,7 @@ export default function DashboardPage() {
 
           {/* Center: Search Bar */}
           <div className="flex-1 flex justify-center px-2 md:px-6 min-w-0">
-            <div className="relative w-full max-w-md">
-              <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 text-xs md:text-sm">
-                🔍
-              </span>
-              <input
-                type="text"
-                placeholder="Search notes, books..."
-                className="w-full bg-gray-50 border border-gray-200 rounded-full px-4 py-2 md:py-2.5 pl-9 md:pl-10 outline-none focus:border-purple-400 focus:bg-white focus:ring-4 focus:ring-purple-50 transition-all text-xs md:text-sm text-gray-800 shadow-sm"
-              />
-            </div>
+            <GlobalSearchBar onRequireLogin={() => setShowLoginModal(true)} />
           </div>
 
           {/* Right: Profile / Login */}
