@@ -4,6 +4,7 @@ import React, { useState, useEffect, useMemo, useCallback, useRef } from "react"
 import { useRouter } from "next/navigation";
 import AdminAnalyticsView from "../../components/AdminAnalyticsView";
 import AdminReviewsPanel from "../../components/AdminReviewsPanel";
+import BranchMultiSelect from "../../components/BranchMultiSelect";
 
 const API_BASE = "https://api.bodhsetu.in";
 const ADMIN_TOKEN_KEY = "bodhsetu_admin_token";
@@ -559,14 +560,15 @@ export default function AdminDashboardPage() {
     e.preventDefault();
     if (!adminToken) return;
     if (!editingNote && !notePdfFile) return alert("Please select a PDF file.");
+    if (!noteBranch.trim()) return alert("Please select at least one branch.");
     setSavingNote(true);
     const formData = new FormData();
     formData.append("title", noteTitle.trim());
     formData.append("pages", notePages || "0");
     formData.append("price", noteType === "premium" ? notePrice || "19" : "0");
     formData.append("admin_email", adminEmail);
+    formData.append("branch", noteBranch);
     if (!editingNote) {
-      formData.append("branch", noteBranch);
       formData.append("note_type", noteType);
     }
     if (noteThumbFile) formData.append("thumbnail", noteThumbFile);
@@ -782,7 +784,7 @@ export default function AdminDashboardPage() {
                 type="email"
                 value={loginEmail}
                 onChange={(e) => setLoginEmail(e.target.value)}
-                placeholder="gulasanak094@gmail.com"
+                placeholder="Admin Email"
                 autoComplete="username"
                 className="w-full border border-gray-200 rounded-xl px-3.5 py-3 text-sm font-semibold text-gray-900 outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-50"
               />
@@ -2078,36 +2080,26 @@ export default function AdminDashboardPage() {
                   placeholder="e.g. DBMS Full HD Unit 1-5"
                   className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-semibold outline-none focus:border-blue-500"
                 />
-              </div>
-              {!editingNote && (
-                <div className="flex gap-3">
-                  <div className="flex-1">
-                    <label className="block text-xs font-bold text-gray-700 mb-1">Branch</label>
-                    <select
-                      value={noteBranch}
-                      onChange={(e) => setNoteBranch(e.target.value)}
-                      className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-bold bg-white"
-                    >
-                      {BRANCHES.map((b) => (
-                        <option key={b.slug} value={b.slug}>
-                          {b.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="flex-1">
-                    <label className="block text-xs font-bold text-gray-700 mb-1">Type</label>
-                    <select
-                      value={noteType}
-                      onChange={(e) => setNoteType(e.target.value as "free" | "premium")}
-                      className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-bold bg-white"
-                    >
-                      <option value="free">Free Short Notes</option>
-                      <option value="premium">Premium HD (₹19)</option>
-                    </select>
-                  </div>
+              <div>
+                  <BranchMultiSelect
+                    value={noteBranch}
+                    onChange={setNoteBranch}
+                  />
                 </div>
-              )}
+                  {!editingNote && (
+                    <div>
+                      <label className="block text-xs font-bold text-gray-700 mb-1">Type</label>
+                      <select
+                        value={noteType}
+                        onChange={(e) => setNoteType(e.target.value as "free" | "premium")}
+                        className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-bold bg-white"
+                      >
+                        <option value="free">Free Short Notes</option>
+                        <option value="premium">Premium HD (₹19)</option>
+                      </select>
+                    </div>
+                  )}
+              </div>
               <div className="flex gap-3">
                 <div className="flex-1">
                   <label className="block text-xs font-bold text-gray-700 mb-1">
