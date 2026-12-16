@@ -6,6 +6,9 @@ import AdminAnalyticsView from "../../components/AdminAnalyticsView";
 import AdminReviewsPanel from "../../components/AdminReviewsPanel";
 import AdminTeamMembersPanel from "../../components/AdminTeamMembersPanel";
 import BranchMultiSelect from "../../components/BranchMultiSelect";
+import UploadProgressBar from "../../components/UploadProgressBar";
+import { uploadWithProgress, UploadProgressState } from "../../utils/uploadWithProgress";
+
 
 const API_BASE = "https://api.bodhsetu.in";
 const ADMIN_TOKEN_KEY = "bodhsetu_admin_token";
@@ -213,6 +216,8 @@ export default function AdminDashboardPage() {
   const [pyqSubjectCode, setPyqSubjectCode] = useState("");
   const [pyqPdfFile, setPyqPdfFile] = useState<File | null>(null);
   const [savingPyq, setSavingPyq] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<UploadProgressState | null>(null);
+
 
   // Clear all session state cleanly
   const clearSessionState = useCallback(() => {
@@ -621,29 +626,32 @@ export default function AdminDashboardPage() {
     }
     if (bookPdfFile) formData.append("file", bookPdfFile);
 
-    try {
-      const url = editingBook
-        ? `${API_BASE}/api/admin/update-book/${editingBook.id}`
-        : `${API_BASE}/api/admin/upload-book/`;
-      const res = await fetch(url, {
-        method: editingBook ? "PUT" : "POST",
-        headers: { Authorization: `Bearer ${adminToken}` },
-        body: formData,
-      });
-      const data = await res.json();
-      if (res.ok && data.book) {
-        setShowBookModal(false);
-        await loadAllAdminData(adminToken, staffRole);
-        alert(editingBook ? "Book updated! ✅" : "Book uploaded! ✅");
-      } else {
-        alert(data.error || data.detail || "Action failed");
-      }
-    } catch {
-      alert("Server error. Please try again.");
-    } finally {
-      setSavingBook(false);
-    }
-  };
+        try {
+            const url = editingBook
+              ? `${API_BASE}/api/admin/update-book/${editingBook.id}`
+              : `${API_BASE}/api/admin/upload-book/`;
+            const res = await uploadWithProgress({
+              url,
+              method: editingBook ? "PUT" : "POST",
+              token: adminToken,
+              formData,
+              onProgress: setUploadProgress,
+            });
+            const data = res.data;
+            if (res.ok && data?.book) {
+              setShowBookModal(false);
+              await loadAllAdminData(adminToken, staffRole);
+              alert(editingBook ? "Book updated! ✅" : "Book uploaded! ✅");
+            } else {
+              alert(data?.error || data?.detail || "Action failed");
+            }
+          } catch {
+            alert("Server error. Please try again.");
+          } finally {
+            setSavingBook(false);
+            setUploadProgress(null);
+          }
+        };
 
   const handleDeleteBook = async (id: number) => {
     if (!adminToken || !isSuperAdmin || !confirm("Delete this Book permanently?")) return;
@@ -712,28 +720,32 @@ export default function AdminDashboardPage() {
     }
     if (notePdfFile) formData.append("file", notePdfFile);
 
-    try {
+        try {
       const url = editingNote
         ? `${API_BASE}/api/branch-notes/${editingNote.id}`
         : `${API_BASE}/api/branch-notes/upload/`;
-      const res = await fetch(url, {
+      const res = await uploadWithProgress({
+        url,
         method: editingNote ? "PUT" : "POST",
-        headers: { Authorization: `Bearer ${adminToken}` },
-        body: formData,
+        token: adminToken,
+        formData,
+        onProgress: setUploadProgress,
       });
-      const data = await res.json();
-      if (res.ok && (data.note || data.id || data.title)) {
+      const data = res.data;
+      if (res.ok && (data?.note || data?.id || data?.title)) {
         setShowNoteModal(false);
         await loadAllAdminData(adminToken, staffRole);
         alert(editingNote ? "Note updated! ✅" : "Note uploaded! ✅");
       } else {
-        alert(data.error || data.detail || "Action failed");
+        alert(data?.error || data?.detail || "Action failed");
       }
     } catch {
       alert("Server error. Please try again.");
     } finally {
       setSavingNote(false);
+      setUploadProgress(null);
     }
+
   };
 
   const handleDeleteNote = async (id: number) => {
@@ -799,33 +811,37 @@ export default function AdminDashboardPage() {
     }
     if (pyqPdfFile) formData.append("file", pyqPdfFile);
 
-    try {
+        try {
       const url = editingPyq
         ? `${API_BASE}/api/admin/pyqs/${editingPyq.id}`
         : `${API_BASE}/api/admin/pyqs/upload/`;
-      const res = await fetch(url, {
+      const res = await uploadWithProgress({
+        url,
         method: editingPyq ? "PUT" : "POST",
-        headers: { Authorization: `Bearer ${adminToken}` },
-        body: formData,
+        token: adminToken,
+        formData,
+        onProgress: setUploadProgress,
       });
-      const data = await res.json();
+      const data = res.data;
       if (res.status === 403 && !isSuperAdmin && data?.detail?.includes("disabled")) {
         clearSessionState();
         alert(data.detail);
         return;
       }
-      if (res.ok && data.pyq) {
+      if (res.ok && data?.pyq) {
         setShowPyqModal(false);
         await loadAllAdminData(adminToken, staffRole);
         alert(editingPyq ? "PYQ updated! ✅" : "PYQ uploaded! ✅");
       } else {
-        alert(data.error || data.detail || "Action failed");
+        alert(data?.error || data?.detail || "Action failed");
       }
     } catch {
       alert("Server error. Please try again.");
     } finally {
       setSavingPyq(false);
+      setUploadProgress(null);
     }
+
   };
 
   const handleDeletePyq = async (id: number) => {
@@ -2281,16 +2297,22 @@ export default function AdminDashboardPage() {
                   </span>
                 </label>
               </div>
+                            {savingBook && uploadProgress && (
+                <UploadProgressBar progress={uploadProgress} color="blue" />
+              )}
               <button
                 disabled={savingBook}
-                className="w-full bg-[#1A65F1] hover:bg-blue-700 text-white font-extrabold p-3 rounded-xl text-sm cursor-pointer"
+                className="w-full bg-[#1A65F1] hover:bg-blue-700 disabled:opacity-70 text-white font-extrabold p-3 rounded-xl text-sm cursor-pointer"
               >
                 {savingBook
-                  ? "Saving..."
+                  ? uploadProgress?.phase === "processing"
+                    ? "Saving on server..."
+                    : `Uploading ${uploadProgress?.percent ?? 0}%...`
                   : editingBook
                   ? "Save Book Changes"
                   : "Upload Free Book"}
               </button>
+
             </form>
           </div>
         </div>
@@ -2419,16 +2441,22 @@ export default function AdminDashboardPage() {
                 </label>
               </div>
 
+                            {savingNote && uploadProgress && (
+                <UploadProgressBar progress={uploadProgress} color="blue" />
+              )}
               <button
                 disabled={savingNote}
-                className="w-full bg-[#1A65F1] hover:bg-blue-700 text-white font-extrabold p-3 rounded-xl text-sm cursor-pointer"
+                className="w-full bg-[#1A65F1] hover:bg-blue-700 disabled:opacity-70 text-white font-extrabold p-3 rounded-xl text-sm cursor-pointer"
               >
                 {savingNote
-                  ? "Saving..."
+                  ? uploadProgress?.phase === "processing"
+                    ? "Saving on server..."
+                    : `Uploading ${uploadProgress?.percent ?? 0}%...`
                   : editingNote
                   ? "Save Note Changes"
                   : "Upload Branch Note"}
               </button>
+
             </form>
           </div>
         </div>
@@ -2545,16 +2573,22 @@ export default function AdminDashboardPage() {
                 </span>
               </label>
 
+                            {savingPyq && uploadProgress && (
+                <UploadProgressBar progress={uploadProgress} color="green" />
+              )}
               <button
                 disabled={savingPyq}
-                className="w-full bg-green-600 hover:bg-green-700 text-white font-extrabold p-3 rounded-xl text-sm cursor-pointer"
+                className="w-full bg-green-600 hover:bg-green-700 disabled:opacity-70 text-white font-extrabold p-3 rounded-xl text-sm cursor-pointer"
               >
                 {savingPyq
-                  ? "Saving..."
+                  ? uploadProgress?.phase === "processing"
+                    ? "Saving on server..."
+                    : `Uploading ${uploadProgress?.percent ?? 0}%...`
                   : editingPyq
                   ? "Save PYQ Changes"
                   : "Upload Free PYQ"}
               </button>
+
             </form>
           </div>
         </div>
