@@ -9,6 +9,11 @@ const ADMIN_TOKEN_KEY = "bodhsetu_admin_token";
 function InviteAcceptContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
+    const getConsolePath = () => {
+    if (typeof window === "undefined") return "/";
+    return window.location.pathname.replace(/\/invite\/?$/, "") || "/";
+  };
+
   const token = (searchParams.get("token") || "").trim();
 
   const [checking, setChecking] = useState(true);
@@ -90,7 +95,7 @@ function InviteAcceptContent() {
       const data = await res.json();
       if (res.ok && data?.authenticated && data?.token) {
         localStorage.setItem(ADMIN_TOKEN_KEY, data.token);
-        router.push("/admin");
+      router.push(getConsolePath());
       } else {
         setSubmitError(data?.detail || data?.error || "Account activate nahi ho paya.");
       }
@@ -121,7 +126,8 @@ function InviteAcceptContent() {
           <p className="text-xs font-semibold text-slate-600">{verifyError}</p>
           <button
             type="button"
-            onClick={() => router.push("/admin")}
+            onClick={() =>router.push(getConsolePath())}
+
             className="w-full bg-[#1A65F1] hover:bg-blue-700 text-white font-extrabold py-3 rounded-xl text-sm cursor-pointer"
           >
             Go to Staff Login
@@ -250,15 +256,15 @@ function InviteAcceptContent() {
 }
 
 export default function AdminInvitePage() {
-  return (
-    <Suspense
-      fallback={
-        <div className="min-h-screen bg-[#0A1944] flex items-center justify-center text-white text-sm font-bold">
-          Loading Invite...
-        </div>
-      }
-    >
-      <InviteAcceptContent />
-    </Suspense>
-  );
+    return (
+        <Suspense
+        fallback={
+            <div className="min-h-screen bg-[#0A1944] flex items-center justify-center text-white text-sm font-bold">
+            Loading Invite...
+            </div>
+        }
+        >
+        <InviteAcceptContent />
+        </Suspense>
+    );
 }
