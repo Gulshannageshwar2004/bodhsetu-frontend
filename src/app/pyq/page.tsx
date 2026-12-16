@@ -179,7 +179,7 @@ interface CollegeItem {
     const [downloadingId, setDownloadingId] = useState<number | null>(null);
     const [isMobileView, setIsMobileView] = useState(false);
     const [showLoginModal, setShowLoginModal] = useState(false);
-    const AUTH_API = process.env.NEXT_PUBLIC_API_URL || "https://bodhsetu-backend.onrender.com";
+    const AUTH_API = process.env.NEXT_PUBLIC_API_URL || "https://api.bodhsetu.in";
 
     // Admin Upload Modal states
     const [showUploadModal, setShowUploadModal] = useState(false);
@@ -459,9 +459,19 @@ interface CollegeItem {
     };
 
     // Open button: Full-screen in-app PDF viewer with Back button
-    const isUserLoggedIn = (): boolean => {
+        const isUserLoggedIn = (): boolean => {
+        if (userEmail || authToken) return true;
         if (typeof window === "undefined") return false;
-        const keys = ["userEmail", "email", "bodhsetu_user", "bodhsetuUser", "user"];
+        const keys = [
+            "bodhsetu_user_email",
+            "bodhsetu_auth_token",
+            "bodhsetu_admin_token",
+            "userEmail",
+            "email",
+            "bodhsetu_user",
+            "bodhsetuUser",
+            "user",
+        ];
         for (const k of keys) {
             const val = (localStorage.getItem(k) || "").trim();
             if (val && val !== "null" && val !== "undefined" && val !== "{}") {
@@ -480,8 +490,10 @@ interface CollegeItem {
     };
 
     const handleSocialLogin = (provider: "google" | "facebook") => {
-        window.location.href = `${AUTH_API}/login/${provider}`;
+        const origin = typeof window !== "undefined" ? encodeURIComponent(window.location.origin) : "";
+        window.location.href = `${AUTH_API}/api/auth/${provider}/login?origin=${origin}`;
     };
+
 
     // Open button: Full-screen in-app PDF viewer with Back button
     const handleOpenPyq = async (pyq: PyqItem) => {
@@ -1276,132 +1288,52 @@ interface CollegeItem {
             )}
 
             {/* ======= ADMIN EDIT PYQ MODAL (✏️ PENCIL) ======= */}
-            {editingPyq && (
+                        {/* ======= STUDENT LOGIN MODAL ======= */}
+            {showLoginModal && (
             <div
                 className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
-                onClick={() => setEditingPyq(null)}
+                onClick={() => setShowLoginModal(false)}
             >
                 <div
-                className="bg-white p-6 rounded-3xl shadow-2xl max-w-md w-full relative max-h-[90vh] overflow-y-auto"
+                className="bg-white p-6 rounded-3xl shadow-2xl max-w-sm w-full relative text-center space-y-4"
                 onClick={(e) => e.stopPropagation()}
                 >
                 <button
-                    onClick={() => setEditingPyq(null)}
-                    className="absolute top-4 right-4 text-gray-400 hover:text-gray-900 font-bold text-xl"
+                    type="button"
+                    onClick={() => setShowLoginModal(false)}
+                    className="absolute top-4 right-4 text-gray-400 hover:text-gray-900 font-bold text-xl cursor-pointer"
                 >
                     ✕
                 </button>
-                <h2 className="text-xl font-extrabold text-gray-900 mb-1 flex items-center gap-2">
-                    ✏️ Edit PYQ
-                </h2>
-                <p className="text-xs text-gray-500 font-medium mb-4">
-                    Title, Subject Code, Year, Semester ya PDF update karein.
-                </p>
-
-                <form onSubmit={handleAdminUpdatePyq} className="space-y-3.5">
-                    <div>
-                    <label className="block text-xs font-bold text-gray-700 mb-1">Paper Title</label>
-                    <input
-                        required
-                        type="text"
-                        value={editTitle}
-                        onChange={(e) => setEditTitle(e.target.value)}
-                        className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-bold outline-none focus:border-purple-500"
-                    />
-                    </div>
-
-                    <div className="flex gap-3">
-                    <div className="flex-1">
-                        <label className="block text-xs font-bold text-gray-700 mb-1">
-                        Subject Code
-                        </label>
-                        <input
-                        type="text"
-                        value={editSubjectCode}
-                        onChange={(e) => setEditSubjectCode(e.target.value)}
-                        className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-semibold outline-none focus:border-purple-500"
-                        />
-                    </div>
-                    <div className="flex-1">
-                        <label className="block text-xs font-bold text-gray-700 mb-1">
-                        Exam Year
-                        </label>
-                        <input
-                        type="text"
-                        value={editExamYear}
-                        onChange={(e) => setEditExamYear(e.target.value)}
-                        className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-semibold outline-none focus:border-purple-500"
-                        />
-                    </div>
-                    </div>
-
-                    <div className="flex gap-3">
-                    <div className="flex-1">
-                        <label className="block text-xs font-bold text-gray-700 mb-1">Branch</label>
-                        <select
-                        value={editBranch}
-                        onChange={(e) => setEditBranch(e.target.value)}
-                        className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-bold bg-white outline-none focus:border-purple-500"
-                        >
-                        {BRANCHES.map((br) => (
-                            <option key={br} value={br}>
-                            {br}
-                            </option>
-                        ))}
-                        </select>
-                    </div>
-                    <div className="flex-1">
-                        <label className="block text-xs font-bold text-gray-700 mb-1">Semester</label>
-                        <select
-                        value={editSemester}
-                        onChange={(e) => setEditSemester(e.target.value)}
-                        className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-bold bg-white outline-none focus:border-purple-500"
-                        >
-                        {UPLOAD_SEMESTERS.map((sem) => (
-                            <option key={sem} value={sem}>
-                            {sem}
-                            </option>
-                        ))}
-                        </select>
-                    </div>
-                    </div>
-
-                    <div className="border-2 border-dashed border-gray-200 rounded-xl p-4 text-center hover:bg-gray-50 transition">
-                    <input
-                        type="file"
-                        accept=".pdf,application/pdf"
-                        onChange={(e) => setEditFile(e.target.files?.[0] || null)}
-                        className="hidden"
-                        id="editPyqPdfUpload"
-                    />
-                    <label htmlFor="editPyqPdfUpload" className="cursor-pointer flex flex-col items-center">
-                        <span className="text-2xl mb-1">📄</span>
-                        <span className="text-xs font-extrabold text-gray-600 line-clamp-1">
-                        {editFile ? editFile.name : "Replace PDF File (Optional)"}
-                        </span>
-                    </label>
-                    </div>
-
-                    <div className="flex gap-2 pt-1">
+                <div className="w-14 h-14 bg-purple-100 text-purple-700 rounded-2xl flex items-center justify-center text-2xl mx-auto">
+                    🔒
+                </div>
+                <div>
+                    <h2 className="text-lg font-extrabold text-gray-900">Free Login Required</h2>
+                    <p className="text-xs text-gray-500 mt-1">
+                    Free PYQ PDF open aur download karne ke liye 1-click Google login karein.
+                    </p>
+                </div>
+                <div className="space-y-2.5">
                     <button
-                        type="button"
-                        onClick={() => setEditingPyq(null)}
-                        className="flex-1 bg-gray-100 text-gray-700 font-bold p-3 rounded-xl text-sm hover:bg-gray-200 transition cursor-pointer"
+                    type="button"
+                    onClick={() => handleSocialLogin("google")}
+                    className="w-full bg-purple-600 hover:bg-purple-700 text-white font-extrabold py-3 rounded-xl text-sm shadow-md transition cursor-pointer"
                     >
-                        Cancel
+                    Continue with Google
                     </button>
                     <button
-                        type="submit"
-                        disabled={isUpdating}
-                        className="flex-1 bg-purple-600 text-white font-bold p-3 rounded-xl text-sm hover:bg-purple-700 transition shadow-md cursor-pointer"
+                    type="button"
+                    onClick={() => setShowLoginModal(false)}
+                    className="w-full bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold py-2.5 rounded-xl text-xs transition cursor-pointer"
                     >
-                        {isUpdating ? "Updating..." : "Save Changes"}
+                    Cancel
                     </button>
-                    </div>
-                </form>
+                </div>
                 </div>
             </div>
             )}
+
         </div>
         </div>
     );
