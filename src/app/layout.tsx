@@ -13,7 +13,7 @@ export const metadata: Metadata = {
       apple: "/icon.png",
     },
 
-  },
+  
   title: {
     default: "BodhSetu — Free & Premium Engineering Notes, Books & Study Material",
     template: "%s | BodhSetu",
