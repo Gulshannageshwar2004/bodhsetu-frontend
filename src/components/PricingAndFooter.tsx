@@ -110,13 +110,25 @@ export default function PricingAndFooter({
       {/* ======= COMPLIANCE FOOTER ======= */}
       <footer className="bg-white rounded-3xl p-6 border border-gray-100 shadow-sm text-center md:text-left">
         <div className="flex flex-col md:flex-row justify-between items-center gap-4">
-          <div>
-            <h4 className="font-extrabold text-gray-900 text-base">BodhSetu Digital Library</h4>
-            <p className="text-xs text-gray-500 font-medium mt-0.5">
-              Free E-Books & HD Detailed Handwritten Engineering Notes and other  • Support: bodhsetusupport@gmail.com
-            </p>
-          </div>
+              <div className="flex flex-col md:flex-row items-center gap-3">
+            <img
+              src="/icon.png"
+              alt="BodhSetu"
+              className="w-10 h-10 rounded-xl object-contain bg-white border border-gray-100 p-1 shadow-sm shrink-0"
+            />
+            <div>
+              <h4 className="font-extrabold text-gray-900 text-base">BodhSetu Digital Library</h4>
+              <p className="text-xs text-gray-500 font-medium mt-0.5">
+                Free E-Books &amp; HD Detailed Handwritten Engineering Notes and other • Support: bodhsetusupport@gmail.com
+              </p>
+            </div>
+        </div>
+
           <div className="flex flex-wrap justify-center gap-4 text-xs font-bold text-purple-700">
+            <Link href="/pyq" className="hover:underline">PYQ Papers</Link>
+            <Link href="/notes" className="hover:underline">Branch Notes</Link>
+            <Link href="/books" className="hover:underline">Free Books</Link>
+
             <Link href="/policies#about" className="hover:underline">About Us</Link>
             <Link href="/policies#contact" className="hover:underline">Contact Us</Link>
             <Link href="/policies#privacy" className="hover:underline">Privacy Policy</Link>

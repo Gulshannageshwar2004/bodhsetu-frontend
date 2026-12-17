@@ -2,6 +2,7 @@
 import React, { useState, useRef, useEffect } from "react";
 import PricingAndFooter from "../components/PricingAndFooter";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import TrendingBooksSection from "../components/TrendingBooksSection";
 import SaveWishlistButtons from "../components/SaveWishlistButtons";
 import {
@@ -1269,22 +1270,22 @@ export default function DashboardPage() {
             {isSidebarOpen && <span>Top Books Library</span>}
           </button>
 
-          <button
-            onClick={() => router.push("/pyq")}
-            className={`w-full flex items-center ${
-              isSidebarOpen ? "gap-3 px-5" : "justify-center"
-            } py-3 rounded-xl font-semibold transition-all bg-transparent text-gray-600 hover:bg-purple-50 hover:text-purple-700`}
-          >
-            <span className="text-xl">📝</span>
-            {isSidebarOpen && (
-              <span className="flex items-center justify-between flex-1">
-                <span>PYQ Papers</span>
-                <span className="text-[9px] font-extrabold bg-purple-100 text-purple-700 px-2 py-0.5 rounded-full">
-                  MP
-                </span>
-              </span>
-            )}
-          </button>
+                <Link
+                  href="/pyq"
+                  className={`w-full flex items-center ${
+                    isSidebarOpen ? "gap-3 px-5" : "justify-center"
+                  } py-3 rounded-xl font-semibold transition-all bg-transparent text-gray-600 hover:bg-purple-50 hover:...`}>
+                  <span className="text-xl">📝</span>
+                  {isSidebarOpen && (
+                    <span className="flex items-center justify-between flex-1">
+                      <span>PYQ Papers</span>
+                      <span className="text-[9px] font-extrabold bg-purple-100 text-purple-700 px-2 py-0.5 rounded-full">
+                        MP
+                      </span>
+                    </span>
+                  )}
+                </Link>
+
           <a
           href="/topics"
           className={`w-full flex items-center ${
