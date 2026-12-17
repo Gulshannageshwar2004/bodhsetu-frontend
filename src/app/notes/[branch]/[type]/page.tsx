@@ -64,6 +64,124 @@ const isSafeUrl = (url?: string | null): boolean => {
   );
 };
 
+interface UploadProgressState {
+  percent: number;
+  loadedMB: string;
+  totalMB: string;
+  stage: "uploading" | "processing";
+}
+
+interface XhrUploadResult {
+  ok: boolean;
+  status: number;
+  data: Record<string, any>;
+}
+
+const uploadFormDataWithProgress = (
+  url: string,
+  method: "POST" | "PUT",
+  token: string,
+  formData: FormData,
+  onProgress: (state: UploadProgressState) => void,
+  xhrRef: React.MutableRefObject<XMLHttpRequest | null>
+): Promise<XhrUploadResult> => {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhrRef.current = xhr;
+
+    xhr.open(method, url, true);
+    xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+    xhr.timeout = 180000; // 3 min timeout for large HD PDFs
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) {
+        const rawPercent = Math.round((event.loaded / event.total) * 100);
+        const isDoneSending = event.loaded >= event.total;
+        onProgress({
+          percent: isDoneSending ? 99 : Math.min(rawPercent, 99),
+          loadedMB: (event.loaded / (1024 * 1024)).toFixed(2),
+          totalMB: (event.total / (1024 * 1024)).toFixed(2),
+          stage: isDoneSending ? "processing" : "uploading",
+        });
+      }
+    };
+
+    xhr.onload = () => {
+      xhrRef.current = null;
+      let parsed: Record<string, any> = {};
+      try {
+        parsed = xhr.responseText ? JSON.parse(xhr.responseText) : {};
+      } catch {
+        parsed = { error: "Invalid server response." };
+      }
+      resolve({
+        ok: xhr.status >= 200 && xhr.status < 300,
+        status: xhr.status,
+        data: parsed,
+      });
+    };
+
+    xhr.onerror = () => {
+      xhrRef.current = null;
+      reject(
+        new Error(
+          "Network issue! Internet check karo ya 10 sec baad dobara try karo."
+        )
+      );
+    };
+
+    xhr.ontimeout = () => {
+      xhrRef.current = null;
+      reject(
+        new Error(
+          "Upload timeout ho gaya (slow network). Dobara try karein."
+        )
+      );
+    };
+
+    xhr.onabort = () => {
+      xhrRef.current = null;
+      reject(new Error("UPLOAD_ABORTED"));
+    };
+
+    xhr.send(formData);
+  });
+};
+
+// YouTube-style Shimmer Skeleton Card Grid
+function NotesSkeletonGrid() {
+  return (
+    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
+      {Array.from({ length: 8 }).map((_, idx) => (
+        <div
+          key={idx}
+          className="bg-white rounded-2xl p-4 shadow-sm border border-gray-100 flex flex-col h-full animate-pulse"
+        >
+          {/* Cover Thumbnail Placeholder */}
+          <div className="w-full h-44 bg-gray-200/80 rounded-xl mb-4 relative overflow-hidden">
+            <div className="absolute top-2.5 right-2.5 w-10 h-4 bg-gray-300/80 rounded" />
+          </div>
+
+          {/* Title Placeholder (2 lines) */}
+          <div className="space-y-2 mb-2.5">
+            <div className="h-4 bg-gray-200 rounded-md w-11/12" />
+            <div className="h-3.5 bg-gray-200/80 rounded-md w-2/3" />
+          </div>
+
+          {/* File Size & Pages Placeholder */}
+          <div className="h-3 bg-gray-100 rounded-md w-2/5 mb-4" />
+
+          {/* Bottom Action Buttons Placeholder */}
+          <div className="mt-auto flex items-center gap-2">
+            <div className="h-8 w-16 bg-gray-200/80 rounded-lg" />
+            <div className="h-8 flex-1 bg-gray-200 rounded-lg" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 interface NoteItem {
   id: number;
   title: string;
@@ -118,10 +236,18 @@ export default function NotesPage({
   const [notes, setNotes] = useState<NoteItem[]>([]);
   const [brokenThumbs, setBrokenThumbs] = useState<Record<number, boolean>>({});
   const [isLoading, setIsLoading] = useState(true);
+  const [isSlowNetwork, setIsSlowNetwork] = useState(false);
+  const [networkError, setNetworkError] = useState<string | null>(null);
+  const [retryTrigger, setRetryTrigger] = useState(0);
+
+  // Admin Upload Modal states + real progress
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [thumbnailFile, setThumbnailFile] = useState<File | null>(null);
   const [isUploading, setIsUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] =
+    useState<UploadProgressState | null>(null);
+  const uploadXhrRef = useRef<XMLHttpRequest | null>(null);
 
   // Login Prompt & Popup-Blocked Fallback Banner
   const [loginPromptTitle, setLoginPromptTitle] = useState<string | null>(null);
@@ -131,7 +257,7 @@ export default function NotesPage({
   } | null>(null);
   const resumedRef = useRef(false);
 
-  // Admin Edit Note Modal states
+  // Admin Edit Note Modal states + real progress
   const [editingNote, setEditingNote] = useState<NoteItem | null>(null);
   const [editTitle, setEditTitle] = useState("");
   const [editPages, setEditPages] = useState("0");
@@ -140,6 +266,29 @@ export default function NotesPage({
   const [editThumbFile, setEditThumbFile] = useState<File | null>(null);
   const [editPdfFile, setEditPdfFile] = useState<File | null>(null);
   const [isUpdatingNote, setIsUpdatingNote] = useState(false);
+  const [editProgress, setEditProgress] = useState<UploadProgressState | null>(
+    null
+  );
+  const editXhrRef = useRef<XMLHttpRequest | null>(null);
+
+  // Cleanup active XHR uploads on unmount
+  useEffect(() => {
+    return () => {
+      uploadXhrRef.current?.abort();
+      editXhrRef.current?.abort();
+    };
+  }, []);
+
+  // Auto-retry when internet reconnects after a network error
+  useEffect(() => {
+    const handleOnline = () => {
+      if (networkError) {
+        setRetryTrigger((prev) => prev + 1);
+      }
+    };
+    window.addEventListener("online", handleOnline);
+    return () => window.removeEventListener("online", handleOnline);
+  }, [networkError]);
 
   useEffect(() => {
     const savedEmail = localStorage.getItem("bodhsetu_user_email");
@@ -217,35 +366,92 @@ export default function NotesPage({
     }
 
     let cancelled = false;
+    const controller = new AbortController();
+
     setIsLoading(true);
+    setNetworkError(null);
+    setIsSlowNetwork(false);
+
+    // Show slow network hint after 4.5s while keeping YouTube-style skeleton UI
+    const slowTimer = setTimeout(() => {
+      if (!cancelled) setIsSlowNetwork(true);
+    }, 4500);
+
+    // Abort hung requests after 25s
+    const timeoutTimer = setTimeout(() => {
+      controller.abort();
+    }, 25000);
 
     const fetchNotes = async () => {
       try {
         const response = await fetch(
           `${API_BASE}/api/branch-notes/${encodeURIComponent(
             branchSlug
-          )}/${encodeURIComponent(noteType)}`
+          )}/${encodeURIComponent(noteType)}`,
+          { signal: controller.signal }
         );
+        if (!response.ok) {
+          throw new Error(`Server error (${response.status})`);
+        }
         const data = await response.json();
         if (!cancelled) {
           if (!data.error && Array.isArray(data)) {
             setNotes(data);
+            setNetworkError(null);
           } else {
             setNotes([]);
           }
         }
-      } catch (error) {
-        console.error("Failed to fetch notes:", error);
+      } catch (error: any) {
+        if (!cancelled) {
+          if (error?.name === "AbortError") {
+            setNetworkError(
+              "Connection slow hai ya server wake-up ho raha hai. Retry karein."
+            );
+          } else if (typeof navigator !== "undefined" && !navigator.onLine) {
+            setNetworkError(
+              "Internet disconnected hai. Online hote hi notes load ho jayenge."
+            );
+          } else {
+            setNetworkError(
+              "Network issue! Notes load nahi ho paaye. Dobara try karein."
+            );
+          }
+        }
       } finally {
-        if (!cancelled) setIsLoading(false);
+        clearTimeout(slowTimer);
+        clearTimeout(timeoutTimer);
+        if (!cancelled) {
+          setIsLoading(false);
+          setIsSlowNetwork(false);
+        }
       }
     };
 
     fetchNotes();
     return () => {
       cancelled = true;
+      clearTimeout(slowTimer);
+      clearTimeout(timeoutTimer);
+      controller.abort();
     };
-  }, [branchSlug, noteType, isValidBranch, isValidType]);
+  }, [branchSlug, noteType, isValidBranch, isValidType, retryTrigger]);
+
+  const handleCancelUpload = () => {
+    if (uploadXhrRef.current) {
+      uploadXhrRef.current.abort();
+    }
+    setIsUploading(false);
+    setUploadProgress(null);
+  };
+
+  const handleCancelEditUpload = () => {
+    if (editXhrRef.current) {
+      editXhrRef.current.abort();
+    }
+    setIsUpdatingNote(false);
+    setEditProgress(null);
+  };
 
   const handleAdminNoteUpload = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -261,6 +467,12 @@ export default function NotesPage({
     }
 
     setIsUploading(true);
+    setUploadProgress({
+      percent: 0,
+      loadedMB: "0.00",
+      totalMB: (uploadFile.size / (1024 * 1024)).toFixed(2),
+      stage: "uploading",
+    });
 
     const formData = new FormData();
     const titleInput = e.currentTarget.elements.namedItem(
@@ -289,31 +501,41 @@ export default function NotesPage({
     formData.append("file", uploadFile);
 
     try {
-      const res = await fetch(`${API_BASE}/api/branch-notes/upload/`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-        body: formData,
-      });
-      const data = await res.json();
+      const { ok, data } = await uploadFormDataWithProgress(
+        `${API_BASE}/api/branch-notes/upload/`,
+        "POST",
+        token,
+        formData,
+        setUploadProgress,
+        uploadXhrRef
+      );
 
-      if (res.ok && (data.id || data.title)) {
+      if (ok && (data.id || data.title)) {
+        setUploadProgress((prev) =>
+          prev ? { ...prev, percent: 100, stage: "processing" } : null
+        );
         setNotes((prev) => [
+          { ...(data as NoteItem), price: Number(data.price ?? price) },
           ...prev,
-          { ...data, price: Number(data.price ?? price) },
         ]);
         setShowUploadModal(false);
         setUploadFile(null);
         setThumbnailFile(null);
+        setUploadProgress(null);
         alert("Uploaded Successfully! ✅");
       } else {
         alert(data.error || data.detail || "Upload failed");
       }
-    } catch {
-      alert(
-        "Error connecting to server. Render backend wake-up ho raha hoga, 10 sec baad dobara try karo."
-      );
+    } catch (err: any) {
+      if (err?.message !== "UPLOAD_ABORTED") {
+        alert(
+          err?.message ||
+            "Error connecting to server. Render backend wake-up ho raha hoga, 10 sec baad dobara try karo."
+        );
+      }
     } finally {
       setIsUploading(false);
+      setUploadProgress(null);
     }
   };
 
@@ -330,6 +552,7 @@ export default function NotesPage({
     );
     setEditThumbFile(null);
     setEditPdfFile(null);
+    setEditProgress(null);
   };
 
   const handleAdminNoteUpdate = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -349,6 +572,14 @@ export default function NotesPage({
     }
 
     setIsUpdatingNote(true);
+    const totalBytes =
+      (editPdfFile?.size || 0) + (editThumbFile?.size || 0);
+    setEditProgress({
+      percent: 0,
+      loadedMB: "0.00",
+      totalMB: (totalBytes / (1024 * 1024)).toFixed(2),
+      stage: "uploading",
+    });
 
     const formData = new FormData();
     formData.append("title", editTitle.trim());
@@ -372,14 +603,16 @@ export default function NotesPage({
     }
 
     try {
-      const res = await fetch(`${API_BASE}/api/branch-notes/${editingNote.id}`, {
-        method: "PUT",
-        headers: { Authorization: `Bearer ${token}` },
-        body: formData,
-      });
-      const data = await res.json();
+      const { ok, data } = await uploadFormDataWithProgress(
+        `${API_BASE}/api/branch-notes/${editingNote.id}`,
+        "PUT",
+        token,
+        formData,
+        setEditProgress,
+        editXhrRef
+      );
 
-      if (res.ok && data.note) {
+      if (ok && data.note) {
         setNotes((prev) =>
           prev.map((n) => (n.id === data.note.id ? data.note : n))
         );
@@ -391,16 +624,21 @@ export default function NotesPage({
         setEditingNote(null);
         setEditThumbFile(null);
         setEditPdfFile(null);
+        setEditProgress(null);
         alert("Note Updated Successfully! ✅");
       } else {
         alert(data.error || data.detail || "Update failed");
       }
-    } catch {
-      alert(
-        "Error connecting to server. Render backend wake-up ho raha hoga, 10 sec baad dobara try karo."
-      );
+    } catch (err: any) {
+      if (err?.message !== "UPLOAD_ABORTED") {
+        alert(
+          err?.message ||
+            "Error connecting to server. Render backend wake-up ho raha hoga, 10 sec baad dobara try karo."
+        );
+      }
     } finally {
       setIsUpdatingNote(false);
+      setEditProgress(null);
     }
   };
 
@@ -514,7 +752,6 @@ export default function NotesPage({
     }
 
     if (action === "download") {
-      // Attachment header triggers direct file download without leaving the page
       window.location.assign(targetUrl);
       return;
     }
@@ -528,7 +765,6 @@ export default function NotesPage({
   const handleNoteAction = (note: NoteItem, action: "open" | "download") => {
     const loggedIn = Boolean(userEmail || authToken || isStudentLoggedIn());
 
-    // 1. Guest User -> Login first, save exact intent to auto-resume after login
     if (!loggedIn) {
       savePendingAction({
         kind: isPremium ? "premium_note" : "free_note",
@@ -542,7 +778,6 @@ export default function NotesPage({
       return;
     }
 
-    // 2. STRICT LOCK: Premium Note without payment -> NEVER downloads, opens payment
     if (isPremium && !isNoteUnlocked(note)) {
       const activeEmail =
         userEmail || localStorage.getItem("bodhsetu_user_email") || "";
@@ -562,11 +797,10 @@ export default function NotesPage({
       return;
     }
 
-    // 3. Free Note OR Unlocked Premium Note -> Open or Download
     recordAndExecutePdf(note, action);
   };
 
-  // Auto-Resume after Student Login (runs strictly AFTER profile + notes are loaded)
+  // Auto-Resume after Student Login
   useEffect(() => {
     if (resumedRef.current || isLoading || !profileLoaded || notes.length === 0) {
       return;
@@ -577,7 +811,6 @@ export default function NotesPage({
     const pending = popPendingAction();
     if (!pending) return;
 
-    // Do not consume pending actions meant for Books or a different section
     if (pending.kind === "book") {
       savePendingAction(pending);
       return;
@@ -602,7 +835,6 @@ export default function NotesPage({
       return;
     }
 
-    // Premium Note: verify access before executing
     if (isNoteUnlocked(targetNote)) {
       recordAndExecutePdf(targetNote, safeAction);
     } else {
@@ -714,10 +946,42 @@ export default function NotesPage({
           </div>
         )}
 
-        {/* Loading State */}
+        {/* Loading OR Network Issue State (YouTube-Style Skeleton Cards) */}
         {isLoading ? (
-          <div className="flex justify-center items-center py-16">
-            <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-purple-700"></div>
+          <div className="space-y-4">
+            {isSlowNetwork && (
+              <div className="bg-amber-50 border border-amber-200 text-amber-800 px-4 py-2.5 rounded-xl text-xs font-bold flex items-center justify-between gap-3">
+                <span>
+                  📶 Slow network ya server wake-up ho raha hai — notes load ho
+                  rahe hain...
+                </span>
+              </div>
+            )}
+            <NotesSkeletonGrid />
+          </div>
+        ) : networkError ? (
+          <div className="space-y-4">
+            <div className="bg-white border border-amber-200 rounded-2xl p-4 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <span className="text-2xl">📡</span>
+                <div>
+                  <p className="text-sm font-extrabold text-gray-900">
+                    Network Issue
+                  </p>
+                  <p className="text-xs text-gray-500 font-medium">
+                    {networkError}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRetryTrigger((prev) => prev + 1)}
+                className="bg-purple-600 hover:bg-purple-700 text-white text-xs font-extrabold px-4 py-2 rounded-xl shadow-sm transition cursor-pointer shrink-0"
+              >
+                🔄 Retry Now
+              </button>
+            </div>
+            <NotesSkeletonGrid />
           </div>
         ) : (
           <>
@@ -963,7 +1227,7 @@ export default function NotesPage({
           </>
         )}
 
-        {/* LOGIN REQUIRED MODAL (Login-First -> Auto-Resume) */}
+        {/* LOGIN REQUIRED MODAL */}
         {loginPromptTitle && (
           <div
             className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
@@ -1036,13 +1300,15 @@ export default function NotesPage({
           </div>
         )}
 
-        {/* ADMIN UPLOAD MODAL */}
+        {/* ADMIN UPLOAD MODAL WITH REAL % PROGRESS */}
         {showUploadModal && isAdmin && (
           <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
             <div className="bg-white p-6 rounded-3xl shadow-2xl max-w-md w-full relative animate-fade-in">
               <button
+                type="button"
+                disabled={isUploading}
                 onClick={() => setShowUploadModal(false)}
-                className="absolute top-4 right-4 text-gray-400 font-bold hover:text-gray-800 text-xl cursor-pointer"
+                className="absolute top-4 right-4 text-gray-400 font-bold hover:text-gray-800 text-xl cursor-pointer disabled:opacity-40"
               >
                 ✕
               </button>
@@ -1061,9 +1327,10 @@ export default function NotesPage({
                   <input
                     name="title"
                     required
+                    disabled={isUploading}
                     type="text"
                     placeholder="Eg. Unit 1-2 Complete Handwritten Notes"
-                    className="w-full border border-gray-200 rounded-xl p-3 text-sm outline-none focus:border-purple-500 font-medium"
+                    className="w-full border border-gray-200 rounded-xl p-3 text-sm outline-none focus:border-purple-500 font-medium disabled:bg-gray-50"
                   />
                 </div>
 
@@ -1076,8 +1343,9 @@ export default function NotesPage({
                       name="pages"
                       type="number"
                       min="0"
+                      disabled={isUploading}
                       defaultValue={isPremium ? "300" : "25"}
-                      className="w-full border border-gray-200 rounded-xl p-3 text-sm outline-none focus:border-purple-500 font-medium"
+                      className="w-full border border-gray-200 rounded-xl p-3 text-sm outline-none focus:border-purple-500 font-medium disabled:bg-gray-50"
                     />
                   </div>
 
@@ -1091,8 +1359,9 @@ export default function NotesPage({
                         required
                         type="number"
                         min="1"
+                        disabled={isUploading}
                         defaultValue="19"
-                        className="w-full border border-gray-200 rounded-xl p-3 text-sm outline-none focus:border-purple-500 font-medium"
+                        className="w-full border border-gray-200 rounded-xl p-3 text-sm outline-none focus:border-purple-500 font-medium disabled:bg-gray-50"
                       />
                     </div>
                   )}
@@ -1104,6 +1373,7 @@ export default function NotesPage({
                     <input
                       type="file"
                       accept="image/*"
+                      disabled={isUploading}
                       onChange={(e) =>
                         setThumbnailFile(e.target.files?.[0] || null)
                       }
@@ -1129,6 +1399,7 @@ export default function NotesPage({
                       type="file"
                       accept=".pdf,application/pdf"
                       required
+                      disabled={isUploading}
                       onChange={(e) =>
                         setUploadFile(e.target.files?.[0] || null)
                       }
@@ -1150,31 +1421,72 @@ export default function NotesPage({
                   </div>
                 </div>
 
-                <button
-                  type="submit"
-                  disabled={isUploading}
-                  className="w-full bg-gray-900 text-white font-bold p-3 rounded-xl text-sm hover:bg-gray-800 transition shadow-md mt-2 cursor-pointer"
-                >
-                  {isUploading ? "Uploading..." : "Upload Note"}
-                </button>
+                {/* Live Upload Progress Bar */}
+                {isUploading && uploadProgress && (
+                  <div className="bg-purple-50 border border-purple-100 rounded-2xl p-3.5 space-y-2">
+                    <div className="flex items-center justify-between text-xs font-extrabold">
+                      <span className="text-purple-800">
+                        {uploadProgress.stage === "processing"
+                          ? "⚙️ Saving PDF to server..."
+                          : `⬆️ Uploading... ${uploadProgress.loadedMB} / ${uploadProgress.totalMB} MB`}
+                      </span>
+                      <span className="text-purple-700 bg-white px-2 py-0.5 rounded-md shadow-xs">
+                        {uploadProgress.percent}%
+                      </span>
+                    </div>
+                    <div className="w-full h-2.5 bg-purple-200/70 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-indigo-600 via-purple-600 to-fuchsia-600 rounded-full transition-all duration-200"
+                        style={{ width: `${uploadProgress.percent}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex gap-2 mt-2">
+                  {isUploading && (
+                    <button
+                      type="button"
+                      onClick={handleCancelUpload}
+                      className="px-4 bg-red-50 text-red-600 border border-red-200 font-bold p-3 rounded-xl text-sm hover:bg-red-100 transition cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={isUploading}
+                    className="flex-1 bg-gray-900 text-white font-bold p-3 rounded-xl text-sm hover:bg-gray-800 transition shadow-md cursor-pointer disabled:opacity-75"
+                  >
+                    {isUploading
+                      ? uploadProgress?.stage === "processing"
+                        ? "Finalizing (99%)..."
+                        : `Uploading ${uploadProgress?.percent ?? 0}%...`
+                      : "Upload Note"}
+                  </button>
+                </div>
               </form>
             </div>
           </div>
         )}
 
-        {/* ADMIN EDIT NOTE MODAL (✏️ PENCIL) */}
+        {/* ADMIN EDIT NOTE MODAL WITH REAL % PROGRESS */}
         {editingNote && isAdmin && (
           <div
             className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
-            onClick={() => setEditingNote(null)}
+            onClick={() => {
+              if (!isUpdatingNote) setEditingNote(null);
+            }}
           >
             <div
               className="bg-white p-6 rounded-3xl shadow-2xl max-w-md w-full relative animate-fade-in"
               onClick={(e) => e.stopPropagation()}
             >
               <button
+                type="button"
+                disabled={isUpdatingNote}
                 onClick={() => setEditingNote(null)}
-                className="absolute top-4 right-4 text-gray-400 font-bold hover:text-gray-800 text-xl cursor-pointer"
+                className="absolute top-4 right-4 text-gray-400 font-bold hover:text-gray-800 text-xl cursor-pointer disabled:opacity-40"
               >
                 ✕
               </button>
@@ -1193,10 +1505,11 @@ export default function NotesPage({
                   </label>
                   <input
                     required
+                    disabled={isUpdatingNote}
                     type="text"
                     value={editTitle}
                     onChange={(e) => setEditTitle(e.target.value)}
-                    className="w-full border border-gray-200 rounded-xl p-2.5 text-sm outline-none focus:border-purple-500 font-bold text-gray-800"
+                    className="w-full border border-gray-200 rounded-xl p-2.5 text-sm outline-none focus:border-purple-500 font-bold text-gray-800 disabled:bg-gray-50"
                   />
                 </div>
 
@@ -1208,9 +1521,10 @@ export default function NotesPage({
                     <input
                       type="number"
                       min="0"
+                      disabled={isUpdatingNote}
                       value={editPages}
                       onChange={(e) => setEditPages(e.target.value)}
-                      className="w-full border border-gray-200 rounded-xl p-2.5 text-sm outline-none focus:border-purple-500 font-bold text-gray-800"
+                      className="w-full border border-gray-200 rounded-xl p-2.5 text-sm outline-none focus:border-purple-500 font-bold text-gray-800 disabled:bg-gray-50"
                     />
                   </div>
 
@@ -1223,9 +1537,10 @@ export default function NotesPage({
                         required
                         type="number"
                         min="1"
+                        disabled={isUpdatingNote}
                         value={editPrice}
                         onChange={(e) => setEditPrice(e.target.value)}
-                        className="w-full border border-gray-200 rounded-xl p-2.5 text-sm outline-none focus:border-purple-500 font-bold text-gray-800"
+                        className="w-full border border-gray-200 rounded-xl p-2.5 text-sm outline-none focus:border-purple-500 font-bold text-gray-800 disabled:bg-gray-50"
                       />
                     </div>
                   )}
@@ -1237,10 +1552,11 @@ export default function NotesPage({
                   </label>
                   <input
                     type="url"
+                    disabled={isUpdatingNote}
                     value={editThumbUrl}
                     onChange={(e) => setEditThumbUrl(e.target.value)}
                     placeholder="https://... (ya neeche nayi photo chunein)"
-                    className="w-full border border-gray-200 rounded-xl p-2.5 text-xs outline-none focus:border-purple-500 font-semibold text-gray-800"
+                    className="w-full border border-gray-200 rounded-xl p-2.5 text-xs outline-none focus:border-purple-500 font-semibold text-gray-800 disabled:bg-gray-50"
                   />
                 </div>
 
@@ -1249,6 +1565,7 @@ export default function NotesPage({
                     <input
                       type="file"
                       accept="image/*"
+                      disabled={isUpdatingNote}
                       onChange={(e) =>
                         setEditThumbFile(e.target.files?.[0] || null)
                       }
@@ -1270,6 +1587,7 @@ export default function NotesPage({
                     <input
                       type="file"
                       accept=".pdf,application/pdf"
+                      disabled={isUpdatingNote}
                       onChange={(e) =>
                         setEditPdfFile(e.target.files?.[0] || null)
                       }
@@ -1288,10 +1606,38 @@ export default function NotesPage({
                   </div>
                 </div>
 
+                {/* Live Update Progress Bar */}
+                {isUpdatingNote && editProgress && (
+                  <div className="bg-purple-50 border border-purple-100 rounded-2xl p-3.5 space-y-2">
+                    <div className="flex items-center justify-between text-xs font-extrabold">
+                      <span className="text-purple-800">
+                        {editProgress.stage === "processing"
+                          ? "⚙️ Saving changes..."
+                          : `⬆️ Uploading... ${editProgress.percent}%`}
+                      </span>
+                      <span className="text-purple-700 bg-white px-2 py-0.5 rounded-md shadow-xs">
+                        {editProgress.percent}%
+                      </span>
+                    </div>
+                    <div className="w-full h-2.5 bg-purple-200/70 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-indigo-600 via-purple-600 to-fuchsia-600 rounded-full transition-all duration-200"
+                        style={{ width: `${editProgress.percent}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
                 <div className="flex gap-2 pt-1">
                   <button
                     type="button"
-                    onClick={() => setEditingNote(null)}
+                    onClick={() => {
+                      if (isUpdatingNote) {
+                        handleCancelEditUpload();
+                      } else {
+                        setEditingNote(null);
+                      }
+                    }}
                     className="flex-1 bg-gray-100 text-gray-700 font-bold p-3 rounded-xl text-sm hover:bg-gray-200 transition cursor-pointer"
                   >
                     Cancel
@@ -1299,9 +1645,13 @@ export default function NotesPage({
                   <button
                     type="submit"
                     disabled={isUpdatingNote}
-                    className="flex-1 bg-purple-600 text-white font-bold p-3 rounded-xl text-sm hover:bg-purple-700 transition shadow-md cursor-pointer"
+                    className="flex-1 bg-purple-600 text-white font-bold p-3 rounded-xl text-sm hover:bg-purple-700 transition shadow-md cursor-pointer disabled:opacity-75"
                   >
-                    {isUpdatingNote ? "Updating..." : "Save Changes"}
+                    {isUpdatingNote
+                      ? editProgress?.stage === "processing"
+                        ? "Saving (99%)..."
+                        : `Updating ${editProgress?.percent ?? 0}%...`
+                      : "Save Changes"}
                   </button>
                 </div>
               </form>
