@@ -1,3 +1,89 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* ==========================================================
+   BodhSetu Admin Obsidian Dark Mode Scope
+   (Strictly scoped to .bs-admin-dark — zero effect on student site)
+   ========================================================== */
+.bs-admin-dark header {
+  background-color: rgba(11, 17, 32, 0.92) !important;
+  border-color: #1e293b !important;
+  color: #f1f5f9 !important;
+}
+
+.bs-admin-dark header input {
+  background-color: #070b14 !important;
+  border-color: #334155 !important;
+  color: #f1f5f9 !important;
+}
+
+/* Cards & Panels */
+.bs-admin-dark .bg-white {
+  background-color: #111827 !important;
+  color: #f1f5f9;
+}
+
+/* Keep Sidebar Brand Logo Box Crisp White */
+.bs-admin-dark aside .bg-white {
+  background-color: #ffffff !important;
+}
+
+/* Subtle Surfaces */
+.bs-admin-dark .bg-slate-50,
+.bs-admin-dark .bg-slate-50\/80,
+.bs-admin-dark .bg-slate-100,
+.bs-admin-dark .bg-\[\#F3F6FD\] {
+  background-color: #0b1220 !important;
+}
+
+/* Borders & Dividers */
+.bs-admin-dark .border-slate-200,
+.bs-admin-dark .border-slate-200\/80,
+.bs-admin-dark .border-slate-100,
+.bs-admin-dark .divide-slate-100 > :not([hidden]) ~ :not([hidden]),
+.bs-admin-dark .divide-slate-200 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #1e293b !important;
+}
+
+/* Typography Contrast */
+.bs-admin-dark .text-\[\#0A1944\],
+.bs-admin-dark .text-slate-900,
+.bs-admin-dark .text-slate-800 {
+  color: #f8fafc !important;
+}
+
+.bs-admin-dark .text-slate-700,
+.bs-admin-dark .text-slate-600 {
+  color: #cbd5e1 !important;
+}
+
+/* Child Component Inputs / Selects / Textareas */
+.bs-admin-dark input:not([type="checkbox"]):not([type="radio"]),
+.bs-admin-dark select,
+.bs-admin-dark textarea {
+  background-color: #0b1220;
+  border-color: #334155;
+  color: #f1f5f9;
+}
+
+/* Table Row Hover */
+.bs-admin-dark tbody tr:hover {
+  background-color: rgba(30, 41, 59, 0.45) !important;
+}
+
+/* Clean Dark Scrollbar inside Admin */
+.bs-admin-dark ::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+.bs-admin-dark ::-webkit-scrollbar-track {
+  background: #070b14;
+}
+.bs-admin-dark ::-webkit-scrollbar-thumb {
+  background: #1e293b;
+  border-radius: 9999px;
+}
+.bs-admin-dark ::-webkit-scrollbar-thumb:hover {
+  background: #334155;
+}
