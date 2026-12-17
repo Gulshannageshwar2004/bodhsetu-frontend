@@ -2,29 +2,65 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
+const BRANCH_NAME_MAP: Record<string, string> = {
+  // Engineering
+  cse: "Computer Science (CSE)",
+  "cse-ds": "CSE-DS",
+  "cse-aiml": "CSE-AIML",
+  me: "Mechanical",
+  ce: "Civil",
+  ece: "Electronics (ECE)",
+  it: "IT",
+  ee: "Electrical (EE)",
+
+  // Polytechnic (Diploma)
+  "poly-cse": "Diploma CSE (Polytechnic)",
+  "poly-me": "Diploma Mechanical (Polytechnic)",
+  "poly-ce": "Diploma Civil (Polytechnic)",
+  "poly-ee": "Diploma Electrical (Polytechnic)",
+  "poly-ece": "Diploma Electronics (Polytechnic)",
+  "poly-it": "Diploma IT (Polytechnic)",
+
+  // Pharmacy
+  "b-pharm": "B.Pharm (Pharmacy)",
+  "d-pharm": "D.Pharm (Pharmacy)",
+  "m-pharm": "M.Pharm (Pharmacy)",
+  pharmaceutics: "Pharmaceutics",
+  pharmacology: "Pharmacology",
+  "pharm-chem": "Pharmaceutical Chemistry",
+
+  // MBA
+  "mba-core": "MBA Core (1st Year)",
+  "mba-marketing": "MBA — Marketing Management",
+  "mba-finance": "MBA — Finance Management",
+  "mba-hr": "MBA — Human Resource (HR)",
+  "mba-operations": "MBA — Operations & Supply Chain",
+  "mba-analytics": "MBA — Business Analytics / IT",
+
+  // M.Tech
+  "mtech-cse": "M.Tech CSE",
+  "mtech-ds-ai": "M.Tech Data Science & AI",
+  "mtech-vlsi": "M.Tech VLSI & Embedded",
+  "mtech-me": "M.Tech Mechanical / Thermal",
+  "mtech-ce": "M.Tech Structural / Civil",
+  "mtech-ee": "M.Tech Power Systems (EE)",
+};
+
 export default function SelectNotesType({ params }: { params: { branch: string } }) {
   const router = useRouter();
-  const branchSlug = params.branch.toLowerCase();
+  const branchSlug = decodeURIComponent(params.branch || "").toLowerCase();
+
   const formatBranchName = (slug: string) => {
-    const map: Record<string, string> = {
-      cse: "Computer Science (CSE)",
-      "cse-ds": "CSE-DS",
-      "cse-aiml": "CSE-AIML",
-      me: "Mechanical",
-      ce: "Civil",
-      ece: "Electronics (ECE)",
-      it: "IT",
-      ee: "Electrical (EE)",
-    };
-    return map[slug] || slug.toUpperCase();
+    return BRANCH_NAME_MAP[slug] || slug.replace(/-/g, " ").toUpperCase();
   };
+
   const displayName = formatBranchName(branchSlug);
 
   return (
     <div className="min-h-screen bg-[#F4F7FE] flex flex-col items-center justify-center p-4 relative">
       <button
         onClick={() => router.push("/")}
-        className="absolute top-4 left-4 bg-white w-10 h-10 rounded-full flex items-center justify-center shadow text-gray-600 font-bold text-lg"
+        className="absolute top-4 left-4 bg-white w-10 h-10 rounded-full flex items-center justify-center shadow text-gray-600 font-bold text-lg hover:text-purple-700 hover:shadow-md transition-all"
       >
         ←
       </button>

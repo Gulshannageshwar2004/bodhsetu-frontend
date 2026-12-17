@@ -10,6 +10,60 @@ import {
 
 const API_BASE = "https://api.bodhsetu.in";
 
+const BRANCH_NAME_MAP: Record<string, string> = {
+  // Engineering
+  cse: "Computer Science (CSE)",
+  "cse-ds": "CSE-DS",
+  "cse-aiml": "CSE-AIML",
+  me: "Mechanical",
+  ce: "Civil",
+  ece: "Electronics (ECE)",
+  it: "IT",
+  ee: "Electrical (EE)",
+
+  // Polytechnic (Diploma)
+  "poly-cse": "Diploma CSE (Polytechnic)",
+  "poly-me": "Diploma Mechanical (Polytechnic)",
+  "poly-ce": "Diploma Civil (Polytechnic)",
+  "poly-ee": "Diploma Electrical (Polytechnic)",
+  "poly-ece": "Diploma Electronics (Polytechnic)",
+  "poly-it": "Diploma IT (Polytechnic)",
+
+  // Pharmacy
+  "b-pharm": "B.Pharm (Pharmacy)",
+  "d-pharm": "D.Pharm (Pharmacy)",
+  "m-pharm": "M.Pharm (Pharmacy)",
+  pharmaceutics: "Pharmaceutics",
+  pharmacology: "Pharmacology",
+  "pharm-chem": "Pharmaceutical Chemistry",
+
+  // MBA
+  "mba-core": "MBA Core (1st Year)",
+  "mba-marketing": "MBA — Marketing Management",
+  "mba-finance": "MBA — Finance Management",
+  "mba-hr": "MBA — Human Resource (HR)",
+  "mba-operations": "MBA — Operations & Supply Chain",
+  "mba-analytics": "MBA — Business Analytics / IT",
+
+  // M.Tech
+  "mtech-cse": "M.Tech CSE",
+  "mtech-ds-ai": "M.Tech Data Science & AI",
+  "mtech-vlsi": "M.Tech VLSI & Embedded",
+  "mtech-me": "M.Tech Mechanical / Thermal",
+  "mtech-ce": "M.Tech Structural / Civil",
+  "mtech-ee": "M.Tech Power Systems (EE)",
+};
+
+const isSafeUrl = (url?: string | null): boolean => {
+  if (!url) return false;
+  const trimmed = url.trim();
+  return (
+    trimmed.startsWith("https://") ||
+    trimmed.startsWith("http://") ||
+    (trimmed.startsWith("/") && !trimmed.startsWith("//"))
+  );
+};
+
 interface NoteItem {
   id: number;
   title: string;
@@ -34,8 +88,25 @@ export default function NotesPage({
   params: { branch: string; type: string };
 }) {
   const router = useRouter();
-  const branchName = params.branch.toUpperCase();
-  const isPremium = params.type.toLowerCase() === "premium";
+
+  // Strict route param sanitization
+  let decodedBranch = "";
+  try {
+    decodedBranch = decodeURIComponent(params.branch || "").toLowerCase().trim();
+  } catch {
+    decodedBranch = "";
+  }
+  const isValidBranch = /^[a-z0-9-]+$/.test(decodedBranch);
+  const branchSlug = isValidBranch ? decodedBranch : "";
+
+  const rawType = (params.type || "").toLowerCase().trim();
+  const isValidType = rawType === "premium" || rawType === "free";
+  const isPremium = rawType === "premium";
+  const noteType = isPremium ? "premium" : "free";
+
+  const branchName =
+    BRANCH_NAME_MAP[branchSlug] ||
+    branchSlug.replace(/-/g, " ").toUpperCase();
 
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [authToken, setAuthToken] = useState<string | null>(null);
@@ -78,9 +149,9 @@ export default function NotesPage({
       fetch(
         `${API_BASE}/api/user/profile/?email=${encodeURIComponent(emailToLoad)}`
       )
-        .then((res) => res.json())
+        .then((res) => (res.ok ? res.json() : null))
         .then((data) => {
-          if (!data.error) {
+          if (data && !data.error) {
             const plan = data?.subscription?.plan || "";
             setHasFullSubscription(
               Boolean(data?.is_premium) || plan.toLowerCase().includes("premium")
@@ -105,7 +176,7 @@ export default function NotesPage({
       fetch(`${API_BASE}/api/auth/me`, {
         headers: { Authorization: `Bearer ${savedToken}` },
       })
-        .then((res) => res.json())
+        .then((res) => (res.ok ? res.json() : null))
         .then((authData) => {
           if (authData?.authenticated && authData?.email) {
             setIsAdmin(Boolean(authData.is_admin));
@@ -139,28 +210,47 @@ export default function NotesPage({
   }, []);
 
   useEffect(() => {
+    if (!isValidBranch || !isValidType) {
+      setNotes([]);
+      setIsLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setIsLoading(true);
+
     const fetchNotes = async () => {
       try {
         const response = await fetch(
-          `${API_BASE}/api/branch-notes/${params.branch}/${params.type}`
+          `${API_BASE}/api/branch-notes/${encodeURIComponent(
+            branchSlug
+          )}/${encodeURIComponent(noteType)}`
         );
         const data = await response.json();
-        if (!data.error && Array.isArray(data)) {
-          setNotes(data);
-        } else {
-          setNotes([]);
+        if (!cancelled) {
+          if (!data.error && Array.isArray(data)) {
+            setNotes(data);
+          } else {
+            setNotes([]);
+          }
         }
       } catch (error) {
         console.error("Failed to fetch notes:", error);
       } finally {
-        setIsLoading(false);
+        if (!cancelled) setIsLoading(false);
       }
     };
+
     fetchNotes();
-  }, [params.branch, params.type]);
+    return () => {
+      cancelled = true;
+    };
+  }, [branchSlug, noteType, isValidBranch, isValidType]);
 
   const handleAdminNoteUpload = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!isAdmin) return alert("Unauthorized action.");
+    if (!isValidBranch || !isValidType) return alert("Invalid branch or type.");
     if (!uploadFile) return alert("Please select a PDF file");
 
     const token = authToken || localStorage.getItem("bodhsetu_auth_token");
@@ -188,8 +278,8 @@ export default function NotesPage({
     const price = isPremium ? priceInput?.value || "19" : "0";
 
     formData.append("title", title);
-    formData.append("branch", params.branch);
-    formData.append("note_type", params.type);
+    formData.append("branch", branchSlug);
+    formData.append("note_type", noteType);
     formData.append("pages", pages);
     formData.append("price", price);
     formData.append("admin_email", userEmail || "");
@@ -228,6 +318,7 @@ export default function NotesPage({
   };
 
   const openEditNoteModal = (note: NoteItem) => {
+    if (!isAdmin) return;
     setEditingNote(note);
     setEditTitle(note.title || "");
     setEditPages(String(note.pages ?? 0));
@@ -243,13 +334,18 @@ export default function NotesPage({
 
   const handleAdminNoteUpdate = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!editingNote) return;
+    if (!isAdmin || !editingNote) return;
 
     const token = authToken || localStorage.getItem("bodhsetu_auth_token");
     if (!token) {
       return alert(
         "Session expired. Please Logout and Login again from Dashboard."
       );
+    }
+
+    const trimmedThumbUrl = editThumbUrl.trim();
+    if (trimmedThumbUrl && !isSafeUrl(trimmedThumbUrl)) {
+      return alert("Invalid cover image URL. Please use a valid https:// URL.");
     }
 
     setIsUpdatingNote(true);
@@ -265,10 +361,10 @@ export default function NotesPage({
     if (editThumbFile) {
       formData.append("thumbnail", editThumbFile);
     } else if (
-      editThumbUrl.trim() &&
-      editThumbUrl.trim() !== editingNote.thumbnail_path
+      trimmedThumbUrl &&
+      trimmedThumbUrl !== editingNote.thumbnail_path
     ) {
-      formData.append("thumbnail_url", editThumbUrl.trim());
+      formData.append("thumbnail_url", trimmedThumbUrl);
     }
 
     if (editPdfFile) {
@@ -309,6 +405,7 @@ export default function NotesPage({
   };
 
   const handleDelete = async (id: number) => {
+    if (!isAdmin) return;
     if (confirm("Are you sure you want to delete this PDF?")) {
       const token = authToken || localStorage.getItem("bodhsetu_auth_token");
       if (!token) {
@@ -358,7 +455,7 @@ export default function NotesPage({
       title: note.title,
       amount: String(notePrice),
       email: emailForPay,
-      returnUrl: `/notes/${params.branch}/premium`,
+      returnUrl: `/notes/${branchSlug}/premium`,
     });
     router.push(`/payment?${query.toString()}`);
   };
@@ -378,8 +475,8 @@ export default function NotesPage({
         action,
         id: note.id,
         title: note.title,
-        branch: params.branch,
-        returnPath: `/notes/${params.branch}/${params.type}`,
+        branch: branchSlug,
+        returnPath: `/notes/${branchSlug}/${noteType}`,
       });
       setLoginPromptTitle(note.title);
       return;
@@ -438,8 +535,8 @@ export default function NotesPage({
         action,
         id: note.id,
         title: note.title,
-        branch: params.branch,
-        returnPath: `/notes/${params.branch}/${params.type}`,
+        branch: branchSlug,
+        returnPath: `/notes/${branchSlug}/${noteType}`,
       });
       setLoginPromptTitle(note.title);
       return;
@@ -455,8 +552,8 @@ export default function NotesPage({
           action,
           id: note.id,
           title: note.title,
-          branch: params.branch,
-          returnPath: `/notes/${params.branch}/${params.type}`,
+          branch: branchSlug,
+          returnPath: `/notes/${branchSlug}/${noteType}`,
         });
         setLoginPromptTitle(note.title);
         return;
@@ -526,6 +623,30 @@ export default function NotesPage({
     unlockedTitles,
   ]);
 
+  if (!isValidBranch || !isValidType) {
+    return (
+      <div className="min-h-screen bg-[#F4F7FE] flex flex-col items-center justify-center p-6 text-center">
+        <div className="bg-white p-8 rounded-3xl shadow-sm border border-gray-100 max-w-md w-full">
+          <div className="text-4xl mb-3">⚠️</div>
+          <h1 className="text-xl font-extrabold text-gray-900 mb-2">
+            Invalid Notes Category
+          </h1>
+          <p className="text-sm text-gray-500 mb-5">
+            Ye notes page exist nahi karta. Dashboard par wapas jaakar apni
+            branch chunein.
+          </p>
+          <button
+            type="button"
+            onClick={() => router.push("/")}
+            className="bg-purple-600 text-white px-5 py-2.5 rounded-xl text-sm font-bold hover:bg-purple-700 transition cursor-pointer"
+          >
+            ← Back to Dashboard
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#F4F7FE] p-4 md:p-8">
       <div className="max-w-6xl mx-auto">
@@ -539,7 +660,7 @@ export default function NotesPage({
               ←
             </button>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h1 className="text-xl md:text-2xl font-extrabold text-gray-900 leading-none">
                   {branchName} Notes
                 </h1>
@@ -585,7 +706,7 @@ export default function NotesPage({
               </p>
             </div>
             <button
-              onClick={() => router.push(`/notes/${params.branch}/premium`)}
+              onClick={() => router.push(`/notes/${branchSlug}/premium`)}
               className="bg-white text-indigo-700 font-extrabold text-xs px-4 py-2.5 rounded-xl hover:bg-indigo-50 transition shrink-0 cursor-pointer"
             >
               View Premium Notes →
@@ -606,12 +727,18 @@ export default function NotesPage({
                 const unlocked = isNoteUnlocked(note);
                 const notePrice =
                   note.price && note.price > 0 ? note.price : 19;
-                const freePreviewUrl =
+                const rawPreviewUrl =
                   note.pdf_link ||
                   note.file_path ||
                   `${API_BASE}/api/branch-notes/download/${note.id}`;
+                const freePreviewUrl = isSafeUrl(rawPreviewUrl)
+                  ? rawPreviewUrl
+                  : `${API_BASE}/api/branch-notes/download/${note.id}`;
+                const safeThumbUrl = isSafeUrl(note.thumbnail_path)
+                  ? (note.thumbnail_path as string)
+                  : null;
                 const showThumbnail =
-                  Boolean(note.thumbnail_path) && !brokenThumbs[note.id];
+                  Boolean(safeThumbUrl) && !brokenThumbs[note.id];
 
                 return (
                   <div
@@ -637,10 +764,10 @@ export default function NotesPage({
                         </button>
                       )}
 
-                      {showThumbnail ? (
+                      {showThumbnail && safeThumbUrl ? (
                         <>
                           <img
-                            src={note.thumbnail_path as string}
+                            src={safeThumbUrl}
                             alt={note.title}
                             onError={() =>
                               setBrokenThumbs((prev) => ({
@@ -910,7 +1037,7 @@ export default function NotesPage({
         )}
 
         {/* ADMIN UPLOAD MODAL */}
-        {showUploadModal && (
+        {showUploadModal && isAdmin && (
           <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
             <div className="bg-white p-6 rounded-3xl shadow-2xl max-w-md w-full relative animate-fade-in">
               <button
@@ -919,9 +1046,12 @@ export default function NotesPage({
               >
                 ✕
               </button>
-              <h2 className="text-xl font-bold text-gray-900 mb-5">
+              <h2 className="text-xl font-bold text-gray-900 mb-1">
                 Upload {isPremium ? "HD Detailed (Premium)" : "Free"} PDF
               </h2>
+              <p className="text-xs text-purple-600 font-bold mb-4">
+                Branch: {branchName}
+              </p>
 
               <form onSubmit={handleAdminNoteUpload} className="space-y-4">
                 <div>
@@ -932,7 +1062,7 @@ export default function NotesPage({
                     name="title"
                     required
                     type="text"
-                    placeholder="Eg. AWT Unit 3-4 Important Notes"
+                    placeholder="Eg. Unit 1-2 Complete Handwritten Notes"
                     className="w-full border border-gray-200 rounded-xl p-3 text-sm outline-none focus:border-purple-500 font-medium"
                   />
                 </div>
@@ -1033,7 +1163,7 @@ export default function NotesPage({
         )}
 
         {/* ADMIN EDIT NOTE MODAL (✏️ PENCIL) */}
-        {editingNote && (
+        {editingNote && isAdmin && (
           <div
             className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
             onClick={() => setEditingNote(null)}

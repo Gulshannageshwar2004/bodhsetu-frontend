@@ -820,9 +820,92 @@ export default function DashboardPage() {
     }
   };
 
-  const renderMainContent = () => {
+
+  const NOTE_CATEGORIES: Record<
+  string,
+  {
+    title: string;
+    icon: string;
+    iconColor: string;
+    fields: { name: string; slug: string }[];
+  }
+> = {
+  Engineering: {
+    title: "Engineering Fields",
+    icon: "⚙️",
+    iconColor: "text-blue-600",
+    fields: [
+      { name: "Computer Science (CSE)", slug: "cse" },
+      { name: "Computer Science (CSE-DS)", slug: "cse-ds" },
+      { name: "Computer Science (CSE-AIML)", slug: "cse-aiml" },
+      { name: "Mechanical Engineering", slug: "me" },
+      { name: "Civil Engineering", slug: "ce" },
+      { name: "Electronics (ECE)", slug: "ece" },
+      { name: "Information Tech (IT)", slug: "it" },
+      { name: "Electrical (EE)", slug: "ee" },
+    ],
+  },
+  Polytechnic: {
+    title: "Polytechnic (Diploma) Branches",
+    icon: "🛠️",
+    iconColor: "text-amber-600",
+    fields: [
+      { name: "Diploma CSE", slug: "poly-cse" },
+      { name: "Diploma Mechanical", slug: "poly-me" },
+      { name: "Diploma Civil", slug: "poly-ce" },
+      { name: "Diploma Electrical", slug: "poly-ee" },
+      { name: "Diploma Electronics (ECE)", slug: "poly-ece" },
+      { name: "Diploma IT", slug: "poly-it" },
+    ],
+  },
+  Pharmacy: {
+    title: "Pharmacy Courses & Subjects",
+    icon: "💊",
+    iconColor: "text-emerald-600",
+    fields: [
+      { name: "B.Pharm", slug: "b-pharm" },
+      { name: "D.Pharm", slug: "d-pharm" },
+      { name: "M.Pharm", slug: "m-pharm" },
+      { name: "Pharmaceutics", slug: "pharmaceutics" },
+      { name: "Pharmacology", slug: "pharmacology" },
+      { name: "Pharmaceutical Chemistry", slug: "pharm-chem" },
+    ],
+  },
+  MBA: {
+    title: "MBA Specializations",
+    icon: "💼",
+    iconColor: "text-rose-600",
+    fields: [
+      { name: "MBA Core (1st Year)", slug: "mba-core" },
+      { name: "Marketing Management", slug: "mba-marketing" },
+      { name: "Finance Management", slug: "mba-finance" },
+      { name: "Human Resource (HR)", slug: "mba-hr" },
+      { name: "Operations & Supply Chain", slug: "mba-operations" },
+      { name: "Business Analytics / IT", slug: "mba-analytics" },
+    ],
+  },
+  MTech: {
+    title: "M.Tech Specializations",
+    icon: "🎓",
+    iconColor: "text-indigo-600",
+    fields: [
+      { name: "M.Tech CSE", slug: "mtech-cse" },
+      { name: "M.Tech Data Science & AI", slug: "mtech-ds-ai" },
+      { name: "M.Tech VLSI & Embedded", slug: "mtech-vlsi" },
+      { name: "M.Tech Mechanical / Thermal", slug: "mtech-me" },
+      { name: "M.Tech Structural / Civil", slug: "mtech-ce" },
+      { name: "M.Tech Power Systems (EE)", slug: "mtech-ee" },
+    ],
+  },
+};
+
+    const renderMainContent = () => {
     if (activeTab === "notes") {
-      if (selectedCategory === "Engineering") {
+      const currentCategory = selectedCategory
+        ? NOTE_CATEGORIES[selectedCategory]
+        : null;
+
+      if (currentCategory) {
         return (
           <div className="animate-fade-in w-full transition-all duration-300">
             <div className="flex items-center gap-4 mb-6">
@@ -833,45 +916,26 @@ export default function DashboardPage() {
                 ←
               </button>
               <h3 className="text-xl md:text-2xl font-extrabold text-gray-900">
-                Engineering Fields
+                {currentCategory.title}
               </h3>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
-              {[
-                "Computer Science (CSE)",
-                "Computer Science (CSE-DS)",
-                "Computer Science (CSE-AIML)",
-                "Mechanical Engineering",
-                "Civil Engineering",
-                "Electronics (ECE)",
-                "Information Tech (IT)",
-                "Electrical (EE)",
-              ].map((field) => {
-                let branchSlug = "cse";
-                if (field.includes("CSE-DS")) branchSlug = "cse-ds";
-                else if (field.includes("CSE-AIML")) branchSlug = "cse-aiml";
-                else if (field.includes("CSE")) branchSlug = "cse";
-                else if (field.includes("Mechanical")) branchSlug = "me";
-                else if (field.includes("Civil")) branchSlug = "ce";
-                else if (field.includes("ECE")) branchSlug = "ece";
-                else if (field.includes("IT")) branchSlug = "it";
-                else if (field.includes("Electrical")) branchSlug = "ee";
-
-                return (
+              {currentCategory.fields.map((field) => (
+                <div
+                  key={field.slug}
+                  onClick={() => router.push(`/notes/${field.slug}`)}
+                  className="bg-white p-6 rounded-2xl text-center border border-gray-100 shadow-sm hover:shadow-md hover:border-purple-200 transition-all cursor-pointer group flex flex-col items-center justify-center"
+                >
                   <div
-                    key={field}
-                    onClick={() => router.push(`/notes/${branchSlug}`)}
-                    className="bg-white p-6 rounded-2xl text-center border border-gray-100 shadow-sm hover:shadow-md hover:border-purple-200 transition-all cursor-pointer group flex flex-col items-center justify-center"
+                    className={`text-3xl mb-3 group-hover:scale-110 transition-transform ${currentCategory.iconColor}`}
                   >
-                    <div className="text-3xl mb-3 group-hover:scale-110 transition-transform text-blue-600">
-                      ⚙️
-                    </div>
-                    <h4 className="text-sm font-extrabold text-gray-800">
-                      {field}
-                    </h4>
+                    {currentCategory.icon}
                   </div>
-                );
-              })}
+                  <h4 className="text-sm font-extrabold text-gray-800">
+                    {field.name}
+                  </h4>
+                </div>
+              ))}
             </div>
           </div>
         );
@@ -896,16 +960,55 @@ export default function DashboardPage() {
                 Computer Science
               </p>
             </div>
+
             <div
-              onClick={() => {
-                setSelectedCategory("Engineering");
-              }}
+              onClick={() => setSelectedCategory("Engineering")}
               className="bg-blue-50 p-6 flex flex-col items-center justify-center rounded-2xl text-center border border-blue-100 hover:shadow-md transition-all cursor-pointer group"
             >
               <div className="text-4xl mb-3 group-hover:scale-110 transition-transform text-blue-600">
                 ⚙️
               </div>
               <p className="text-sm font-bold text-blue-900">Engineering</p>
+            </div>
+
+            <div
+              onClick={() => setSelectedCategory("Polytechnic")}
+              className="bg-amber-50 p-6 flex flex-col items-center justify-center rounded-2xl text-center border border-amber-100 hover:shadow-md transition-all cursor-pointer group"
+            >
+              <div className="text-4xl mb-3 group-hover:scale-110 transition-transform text-amber-600">
+                🛠️
+              </div>
+              <p className="text-sm font-bold text-amber-900">Polytechnic</p>
+            </div>
+
+            <div
+              onClick={() => setSelectedCategory("Pharmacy")}
+              className="bg-emerald-50 p-6 flex flex-col items-center justify-center rounded-2xl text-center border border-emerald-100 hover:shadow-md transition-all cursor-pointer group"
+            >
+              <div className="text-4xl mb-3 group-hover:scale-110 transition-transform text-emerald-600">
+                💊
+              </div>
+              <p className="text-sm font-bold text-emerald-900">Pharmacy</p>
+            </div>
+
+            <div
+              onClick={() => setSelectedCategory("MBA")}
+              className="bg-rose-50 p-6 flex flex-col items-center justify-center rounded-2xl text-center border border-rose-100 hover:shadow-md transition-all cursor-pointer group"
+            >
+              <div className="text-4xl mb-3 group-hover:scale-110 transition-transform text-rose-600">
+                💼
+              </div>
+              <p className="text-sm font-bold text-rose-900">MBA</p>
+            </div>
+
+            <div
+              onClick={() => setSelectedCategory("MTech")}
+              className="bg-indigo-50 p-6 flex flex-col items-center justify-center rounded-2xl text-center border border-indigo-100 hover:shadow-md transition-all cursor-pointer group"
+            >
+              <div className="text-4xl mb-3 group-hover:scale-110 transition-transform text-indigo-600">
+                🎓
+              </div>
+              <p className="text-sm font-bold text-indigo-900">M.Tech</p>
             </div>
           </div>
         </div>
