@@ -6,13 +6,13 @@ import AnalyticsTracker from "../components/AnalyticsTracker";
 export const metadata: Metadata = {
   metadataBase: new URL("https://bodhsetu.in"),
   icons: {
-    icon: [
-      { url: "/favicon.png", type: "image/png" },
-      { url: "/favicon.png", sizes: "192x192", type: "image/png" },
-      { url: "/favicon.png", sizes: "512x512", type: "image/png" },
-    ],
-    shortcut: "/favicon.png",
-    apple: "/favicon.png",
+      icon: [
+        { url: "/icon.png", type: "image/png" },
+      ],
+      shortcut: "/icon.png",
+      apple: "/icon.png",
+    },
+
   },
   title: {
     default: "BodhSetu — Free & Premium Engineering Notes, Books & Study Material",

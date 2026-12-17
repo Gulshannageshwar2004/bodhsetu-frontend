@@ -95,7 +95,7 @@ function InviteAcceptContent() {
       const data = await res.json();
       if (res.ok && data?.authenticated && data?.token) {
         localStorage.setItem(ADMIN_TOKEN_KEY, data.token);
-      router.push(getConsolePath());
+        router.push(getConsolePath());
       } else {
         setSubmitError(data?.detail || data?.error || "Account activate nahi ho paya.");
       }
@@ -141,9 +141,10 @@ function InviteAcceptContent() {
     <div className="min-h-screen bg-gradient-to-br from-[#061133] via-[#0D2159] to-[#08153B] flex items-center justify-center p-4 font-sans">
       <div className="w-full max-w-md bg-white rounded-3xl shadow-2xl p-7 sm:p-8 border border-blue-100">
         <div className="text-center mb-5">
-          <div className="w-16 h-16 bg-gradient-to-br from-emerald-500 to-blue-600 text-white rounded-2xl flex items-center justify-center text-3xl mx-auto mb-3 shadow-lg">
-            📝
+          <div className="w-16 h-16 bg-white rounded-2xl flex items-center justify-center mx-auto mb-3 shadow-lg border border-blue-100 p-1.5 overflow-hidden">
+            <img src="/icon.png" alt="BodhSetu Logo" className="w-full h-full object-contain" />
           </div>
+
           <span className="inline-block px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 text-[11px] font-extrabold mb-2">
             BodhSetu PYQ Team Invite
           </span>
