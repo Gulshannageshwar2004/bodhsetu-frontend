@@ -897,6 +897,20 @@ export default function DashboardPage() {
       { name: "M.Tech Power Systems (EE)", slug: "mtech-ee" },
     ],
   },
+
+    Nursing: {
+    title: "Nursing Courses & Programs",
+    icon: "🩺",
+    iconColor: "text-teal-600",
+    fields: [
+      { name: "B.Sc Nursing", slug: "bsc-nursing" },
+      { name: "GNM Nursing", slug: "gnm-nursing" },
+      { name: "ANM Nursing", slug: "anm-nursing" },
+      { name: "Post Basic B.Sc Nursing", slug: "pb-bsc-nursing" },
+      { name: "M.Sc Nursing", slug: "msc-nursing" },
+    ],
+  },
+
 };
 
     const renderMainContent = () => {
