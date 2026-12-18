@@ -2,6 +2,27 @@
 
 import React, { useState, useMemo, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
+import { toast } from "sonner";
+import {
+  ArrowLeft,
+  ArrowRight,
+  ArrowUpRight,
+  Buildings,
+  CaretRight,
+  DownloadSimple,
+  Eye,
+  FilePdf,
+  Files,
+  House,
+  LockSimple,
+  MagnifyingGlass,
+  MapPin,
+  PencilSimple,
+  Plus,
+  Trash,
+  UploadSimple,
+  X,
+} from "@phosphor-icons/react";
 import BranchMultiSelect from "../../components/BranchMultiSelect";
 
 const API_BASE = "https://api.bodhsetu.in";
@@ -36,7 +57,7 @@ interface PyqItem {
 }
 
 interface CourseBranchOption {
-  value: string; // Sent to backend API (matches Admin BranchMultiSelect uppercase slugs)
+  value: string;
   label: string;
 }
 
@@ -161,7 +182,9 @@ function formatBranchLabel(raw?: string | null): string {
   return `${BRANCH_LABEL_MAP[tokens[0]] || tokens[0]} +${tokens.length - 1}`;
 }
 
-function findCourseForBranchToken(rawBranch: string): { courseId: string; branchValue: string } | null {
+function findCourseForBranchToken(
+  rawBranch: string
+): { courseId: string; branchValue: string } | null {
   const tokens = String(rawBranch || "")
     .trim()
     .toUpperCase()
@@ -171,7 +194,10 @@ function findCourseForBranchToken(rawBranch: string): { courseId: string; branch
 
   for (const tok of tokens) {
     for (const group of COURSE_GROUPS) {
-      if (tok === group.allToken || (group.id === "btech" && (tok === "ALL-BRANCHES" || tok === "ALL_BRANCHES"))) {
+      if (
+        tok === group.allToken ||
+        (group.id === "btech" && (tok === "ALL-BRANCHES" || tok === "ALL_BRANCHES"))
+      ) {
         return { courseId: group.id, branchValue: group.branches[0].value };
       }
       const match = group.branches.find((b) => b.value === tok);
@@ -360,6 +386,10 @@ export default function PyqPage() {
   const [editFile, setEditFile] = useState<File | null>(null);
   const [isUpdating, setIsUpdating] = useState(false);
 
+  // In-App Delete Confirmation Modal
+  const [deleteTarget, setDeleteTarget] = useState<PyqItem | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+
   const activeCourse = useMemo(
     () => COURSE_GROUPS.find((c) => c.id === selectedCourseId) || COURSE_GROUPS[0],
     [selectedCourseId]
@@ -373,11 +403,12 @@ export default function PyqPage() {
         setShowLoginModal(false);
         if (!isUploading) setShowUploadModal(false);
         if (!isUpdating) setEditingPyq(null);
+        if (!isDeleting) setDeleteTarget(null);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isUploading, isUpdating]);
+  }, [isUploading, isUpdating, isDeleting]);
 
   // Detect screen size for optimal PDF preview rendering
   useEffect(() => {
@@ -515,11 +546,20 @@ export default function PyqPage() {
   const handleAdminUploadPyq = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!selectedState || !selectedCollege) return;
-    if (!uploadFile) return alert("Please select a PYQ PDF file.");
-    if (!uploadBranch.trim()) return alert("Please select at least one branch.");
+    if (!uploadFile) {
+      toast.warning("Please select a PYQ PDF file.");
+      return;
+    }
+    if (!uploadBranch.trim()) {
+      toast.warning("Please select at least one branch.");
+      return;
+    }
 
     const token = authToken || localStorage.getItem("bodhsetu_auth_token");
-    if (!token) return alert("Session expired. Please Logout and Login again from Dashboard.");
+    if (!token) {
+      toast.error("Session expired. Please login again from Dashboard.");
+      return;
+    }
 
     setIsUploading(true);
     const formData = new FormData();
@@ -555,12 +595,12 @@ export default function PyqPage() {
         } else if (nextBranch === selectedBranch) {
           fetchPyqs();
         }
-        alert("PYQ Uploaded Successfully! ✅");
+        toast.success("PYQ uploaded successfully.");
       } else {
-        alert(data.error || data.detail || "Upload failed");
+        toast.error(data.error || data.detail || "Upload failed.");
       }
     } catch {
-      alert("Error connecting to server. Backend wake-up ho raha hoga, 10 sec baad try karein.");
+      toast.error("Server connect nahi ho paya. Thodi der baad dobara try karein.");
     } finally {
       setIsUploading(false);
     }
@@ -579,10 +619,16 @@ export default function PyqPage() {
   const handleAdminUpdatePyq = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!editingPyq) return;
-    if (!editBranch.trim()) return alert("Please select at least one branch.");
+    if (!editBranch.trim()) {
+      toast.warning("Please select at least one branch.");
+      return;
+    }
 
     const token = authToken || localStorage.getItem("bodhsetu_auth_token");
-    if (!token) return alert("Session expired. Please Logout and Login again from Dashboard.");
+    if (!token) {
+      toast.error("Session expired. Please login again from Dashboard.");
+      return;
+    }
 
     setIsUpdating(true);
     const formData = new FormData();
@@ -606,38 +652,45 @@ export default function PyqPage() {
         setEditingPyq(null);
         setEditFile(null);
         fetchPyqs();
-        alert("PYQ Updated Successfully! ✅");
+        toast.success("PYQ changes saved.");
       } else {
-        alert(data.error || data.detail || "Update failed");
+        toast.error(data.error || data.detail || "Update failed.");
       }
     } catch {
-      alert("Error connecting to server.");
+      toast.error("Server connect nahi ho paya.");
     } finally {
       setIsUpdating(false);
     }
   };
 
-  const handleAdminDeletePyq = async (pyqId: number) => {
-    if (!confirm("Are you sure you want to delete this PYQ PDF?")) return;
+  const confirmDeletePyq = async () => {
+    if (!deleteTarget) return;
 
     const token = authToken || localStorage.getItem("bodhsetu_auth_token");
-    if (!token) return alert("Session expired. Please Logout and Login again from Dashboard.");
+    if (!token) {
+      toast.error("Session expired. Please login again from Dashboard.");
+      return;
+    }
 
+    setIsDeleting(true);
     try {
-      const res = await fetch(`${API_BASE}/api/admin/pyqs/${pyqId}`, {
+      const res = await fetch(`${API_BASE}/api/admin/pyqs/${deleteTarget.id}`, {
         method: "DELETE",
         headers: { Authorization: `Bearer ${token}` },
       });
       const data = await res.json();
       if (res.ok && !data.error) {
-        setPyqs((prev) => prev.filter((item) => item.id !== pyqId));
-        if (viewingPyq?.id === pyqId) setViewingPyq(null);
-        alert("PYQ deleted successfully!");
+        setPyqs((prev) => prev.filter((item) => item.id !== deleteTarget.id));
+        if (viewingPyq?.id === deleteTarget.id) setViewingPyq(null);
+        setDeleteTarget(null);
+        toast.success("PYQ paper removed.");
       } else {
-        alert(data.error || data.detail || "Delete failed");
+        toast.error(data.error || data.detail || "Delete failed.");
       }
     } catch {
-      alert("Failed to delete PYQ.");
+      toast.error("Failed to delete PYQ.");
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -698,20 +751,18 @@ export default function PyqPage() {
     if (!requireLogin()) return;
 
     if (!isSafePdfUrl(pyq.file_path)) {
-      alert("PDF link available nahi hai.");
+      toast.error("PDF link available nahi hai.");
       return;
     }
 
     try {
       const check = await fetch(pyq.file_path, { method: "HEAD" });
       if (check.status === 404) {
-        alert(
-          "⚠️ Admin ne ye PYQ PDF update ya remove kar diya hai. Kripya thodi der baad check karein."
-        );
+        toast.warning("Ye PYQ PDF update ya remove ho chuka hai. Thodi der baad check karein.");
         return;
       }
     } catch {
-      // Proceed to open if HEAD check is skipped
+      // Proceed to open if HEAD check is skipped by CORS
     }
 
     recordPyqActivity(pyq);
@@ -723,7 +774,7 @@ export default function PyqPage() {
     if (!requireLogin()) return;
 
     if (!isSafePdfUrl(pyq.file_path)) {
-      alert("PDF link available nahi hai.");
+      toast.error("PDF link available nahi hai.");
       return;
     }
 
@@ -731,9 +782,7 @@ export default function PyqPage() {
     try {
       const response = await fetch(pyq.file_path);
       if (response.status === 404) {
-        alert(
-          "⚠️ Admin ne ye PYQ PDF update ya remove kar diya hai. Kripya thodi der baad check karein."
-        );
+        toast.warning("Ye PYQ PDF update ya remove ho chuka hai. Thodi der baad check karein.");
         return;
       }
       if (!response.ok) {
@@ -753,8 +802,8 @@ export default function PyqPage() {
       window.URL.revokeObjectURL(blobUrl);
 
       recordPyqActivity(pyq);
+      toast.success("Download started.");
     } catch {
-      // Fallback if direct blob download is blocked by browser
       recordPyqActivity(pyq);
       window.open(pyq.file_path, "_blank", "noopener,noreferrer");
     } finally {
@@ -765,11 +814,11 @@ export default function PyqPage() {
   const selectedBranchDisplay = BRANCH_LABEL_MAP[selectedBranch] || selectedBranch;
 
   return (
-    <div className="min-h-screen w-full overflow-x-hidden bg-[#F4F7FE] p-3 sm:p-4 md:p-8 pb-24 font-sans text-gray-900">
+    <div className="min-h-screen w-full overflow-x-hidden bg-[#F8FAFC] p-3 sm:p-5 md:p-8 pb-24 text-slate-900">
       <div className="max-w-7xl mx-auto">
         {/* Top Header */}
-        <div className="flex items-center justify-between bg-white p-3.5 md:p-5 rounded-2xl shadow-sm border border-gray-100 mb-3.5 md:mb-5 gap-2.5">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <header className="flex items-center justify-between bg-white px-4 py-3.5 md:px-5 md:py-4 rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] mb-4 gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => {
@@ -782,30 +831,33 @@ export default function PyqPage() {
                   router.push("/");
                 }
               }}
-              className="w-8 h-8 md:w-9 md:h-9 bg-gray-100 rounded-full flex items-center justify-center font-bold text-gray-700 hover:bg-purple-100 hover:text-purple-700 transition cursor-pointer shrink-0"
+              aria-label="Go back"
+              className="w-9 h-9 bg-slate-100 rounded-xl flex items-center justify-center text-slate-700 hover:bg-slate-200/80 hover:text-slate-950 transition cursor-pointer shrink-0"
             >
-              ←
+              <ArrowLeft size={17} weight="bold" />
             </button>
+
             <img
               src="/icon.png"
               alt="BodhSetu"
-              className="w-9 h-9 md:w-10 md:h-10 rounded-xl object-contain bg-white border border-gray-100 p-1 shadow-sm shrink-0"
+              className="w-9 h-9 md:w-10 md:h-10 rounded-xl object-contain bg-white border border-slate-200/80 p-1 shrink-0"
             />
 
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <h1 className="text-lg md:text-2xl font-extrabold text-gray-900 leading-none">
-                  📝 PYQ Papers
+              <div className="flex items-center gap-2 flex-wrap">
+                <h1 className="text-base sm:text-lg md:text-xl font-bold tracking-tight text-slate-950 leading-none">
+                  PYQ Papers
                 </h1>
-                <span className="text-[10px] bg-green-100 text-green-700 font-extrabold px-2 py-0.5 rounded-full">
-                  Free
+                <span className="text-[11px] bg-emerald-50 text-emerald-700 border border-emerald-200/70 font-semibold px-2 py-0.5 rounded-md">
+                  Free Access
                 </span>
-                <span className="hidden sm:inline-block text-[10px] bg-purple-100 text-purple-700 font-extrabold px-2.5 py-0.5 rounded-full">
-                  Madhya Pradesh Focus
+                <span className="hidden sm:inline-flex items-center gap-1 text-[11px] bg-slate-100 text-slate-600 font-medium px-2 py-0.5 rounded-md">
+                  <MapPin size={12} weight="duotone" className="text-blue-600" />
+                  Madhya Pradesh
                 </span>
               </div>
-              <p className="text-[11px] md:text-xs text-gray-500 mt-1 truncate">
-                State aur College chunein — Previous Year Question Papers
+              <p className="text-xs text-slate-500 mt-1 truncate">
+                Select your state and university to browse previous year question papers
               </p>
             </div>
           </div>
@@ -813,14 +865,18 @@ export default function PyqPage() {
           <button
             type="button"
             onClick={() => router.push("/")}
-            className="inline-flex items-center gap-1 text-[11px] md:text-xs font-bold text-gray-600 hover:text-purple-700 bg-gray-50 hover:bg-purple-50 px-2.5 py-1.5 md:px-3.5 md:py-2 rounded-xl border border-gray-200 transition cursor-pointer shrink-0"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 hover:text-slate-950 bg-white hover:bg-slate-50 px-3 py-2 rounded-xl border border-slate-200 transition cursor-pointer shrink-0"
           >
-            🏠 <span className="hidden sm:inline">Dashboard</span>
+            <House size={15} weight="duotone" className="text-blue-600" />
+            <span className="hidden sm:inline">Dashboard</span>
           </button>
-        </div>
+        </header>
 
-        {/* Compact Single-Line Step Indicator */}
-        <div className="flex items-center gap-1.5 text-[11px] md:text-xs font-bold mb-3.5 md:mb-5 overflow-x-auto pb-1">
+        {/* Step Breadcrumb Bar */}
+        <nav
+          aria-label="PYQ navigation steps"
+          className="flex items-center gap-1.5 text-xs font-semibold mb-4 overflow-x-auto pb-1"
+        >
           <button
             type="button"
             onClick={() => {
@@ -828,15 +884,15 @@ export default function PyqPage() {
               setSelectedCollege(null);
               setPyqSearch("");
             }}
-            className={`px-2.5 py-1 rounded-full transition cursor-pointer shrink-0 whitespace-nowrap ${
+            className={`px-3 py-1.5 rounded-lg transition cursor-pointer shrink-0 whitespace-nowrap ${
               !selectedState
-                ? "bg-purple-700 text-white shadow-sm"
-                : "bg-white text-purple-700 border border-purple-200"
+                ? "bg-slate-900 text-white"
+                : "bg-white text-slate-700 border border-slate-200 hover:border-slate-300"
             }`}
           >
             1. State {selectedState ? `(${selectedState.code})` : ""}
           </button>
-          <span className="text-gray-400 shrink-0">→</span>
+          <CaretRight size={13} className="text-slate-400 shrink-0" weight="bold" />
           <button
             type="button"
             disabled={!selectedState}
@@ -844,50 +900,48 @@ export default function PyqPage() {
               setSelectedCollege(null);
               setPyqSearch("");
             }}
-            className={`px-2.5 py-1 rounded-full transition shrink-0 whitespace-nowrap ${
+            className={`px-3 py-1.5 rounded-lg transition shrink-0 whitespace-nowrap ${
               selectedState && !selectedCollege
-                ? "bg-purple-700 text-white shadow-sm cursor-pointer"
+                ? "bg-slate-900 text-white cursor-pointer"
                 : selectedCollege
-                ? "bg-white text-purple-700 border border-purple-200 cursor-pointer"
-                : "bg-gray-200/70 text-gray-400 cursor-not-allowed"
+                ? "bg-white text-slate-700 border border-slate-200 hover:border-slate-300 cursor-pointer"
+                : "bg-slate-100 text-slate-400 cursor-not-allowed"
             }`}
           >
-            2. {selectedCollege ? selectedCollege.shortName : "College"}
+            2. {selectedCollege ? selectedCollege.shortName : "University"}
           </button>
-          <span className="text-gray-400 shrink-0">→</span>
+          <CaretRight size={13} className="text-slate-400 shrink-0" weight="bold" />
           <span
-            className={`px-2.5 py-1 rounded-full shrink-0 whitespace-nowrap ${
-              selectedCollege
-                ? "bg-purple-700 text-white shadow-sm"
-                : "bg-gray-200/70 text-gray-400"
+            className={`px-3 py-1.5 rounded-lg shrink-0 whitespace-nowrap ${
+              selectedCollege ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-400"
             }`}
           >
-            3. Papers
+            3. Question Papers
           </span>
-        </div>
+        </nav>
 
         {/* STEP 1: STATE SELECTION */}
         {!selectedState && (
-          <div className="bg-white rounded-2xl md:rounded-3xl p-4 md:p-6 border border-gray-100 shadow-sm">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+          <section className="bg-white rounded-2xl p-4 sm:p-6 border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
               <div>
-                <h2 className="text-base md:text-lg font-extrabold text-gray-900">
-                  Step 1: Apna State Chunein
+                <h2 className="text-base md:text-lg font-bold tracking-tight text-slate-950">
+                  Select your state
                 </h2>
-                <p className="text-xs text-gray-500 mt-0.5">
-                  Filhaal Madhya Pradesh (MP) colleges live hain; baaki states jald add honge.
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Madhya Pradesh universities are live now. Other states are being added next.
                 </p>
               </div>
 
               <select
                 value={selectedStateCode}
                 onChange={(e) => handleStateSelect(e.target.value)}
-                className="border border-gray-200 rounded-xl px-3.5 py-2.5 text-sm font-bold text-gray-800 bg-gray-50 outline-none focus:border-purple-500 cursor-pointer"
+                className="border border-slate-200 rounded-xl px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-800 bg-slate-50/70 outline-none focus:border-blue-600 focus:bg-white cursor-pointer"
               >
-                <option value="">-- State Select Karein --</option>
+                <option value="">Choose state...</option>
                 {STATES_DATA.map((st) => (
                   <option key={st.code} value={st.code}>
-                    {st.name} {st.active ? "(Active)" : "(Coming Soon)"}
+                    {st.name} {st.active ? "(Live)" : "(Soon)"}
                   </option>
                 ))}
               </select>
@@ -899,77 +953,86 @@ export default function PyqPage() {
                   key={st.code}
                   type="button"
                   onClick={() => handleStateSelect(st.code)}
-                  className={`p-3.5 md:p-4 rounded-2xl text-left border transition-all cursor-pointer flex flex-col justify-between min-h-[88px] ${
+                  className={`p-4 rounded-xl text-left border transition-all cursor-pointer flex flex-col justify-between min-h-[92px] ${
                     st.active
-                      ? "bg-gradient-to-br from-purple-600 to-indigo-700 text-white border-purple-600 shadow-md hover:shadow-lg hover:-translate-y-0.5"
-                      : "bg-white text-gray-800 border-gray-200 hover:border-purple-300 hover:bg-purple-50/40"
+                      ? "bg-slate-900 text-white border-slate-900 hover:bg-slate-800 shadow-sm"
+                      : "bg-white text-slate-800 border-slate-200/90 hover:border-slate-300 hover:bg-slate-50/70"
                   }`}
                 >
                   <div className="flex items-center justify-between w-full">
-                    <span className="text-xs font-extrabold opacity-80">{st.code}</span>
                     <span
-                      className={`text-[9px] font-extrabold px-2 py-0.5 rounded-full ${
-                        st.active ? "bg-white/20 text-white" : "bg-gray-100 text-gray-500"
+                      className={`text-xs font-bold tracking-wide ${
+                        st.active ? "text-slate-300" : "text-slate-400"
                       }`}
                     >
-                      {st.active ? "ACTIVE" : "SOON"}
+                      {st.code}
+                    </span>
+                    <span
+                      className={`text-[10px] font-semibold px-2 py-0.5 rounded-md ${
+                        st.active
+                          ? "bg-emerald-500/20 text-emerald-300 border border-emerald-400/30"
+                          : "bg-slate-100 text-slate-500"
+                      }`}
+                    >
+                      {st.active ? "Live" : "Soon"}
                     </span>
                   </div>
-                  <div className="mt-2">
-                    <h3 className="text-sm font-extrabold leading-tight">{st.name}</h3>
+                  <div className="mt-3">
+                    <h3 className="text-sm font-bold leading-tight">{st.name}</h3>
                     {st.active && (
-                      <p className="text-[10px] text-purple-100 mt-0.5">
-                        {st.colleges.length} Colleges / Universities
+                      <p className="text-[11px] text-slate-300 mt-0.5">
+                        {st.colleges.length} colleges &amp; universities
                       </p>
                     )}
                   </div>
                 </button>
               ))}
             </div>
-          </div>
+          </section>
         )}
 
         {/* STEP 2: COLLEGE SELECTION */}
         {selectedState && !selectedCollege && (
-          <div className="bg-white rounded-2xl md:rounded-3xl p-4 md:p-6 border border-gray-100 shadow-sm">
+          <section className="bg-white rounded-2xl p-4 sm:p-6 border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
             {selectedState.active ? (
               <>
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-4">
                   <div>
-                    <h2 className="text-base md:text-lg font-extrabold text-gray-900">
-                      Step 2: {selectedState.name} College / University Chunein
+                    <h2 className="text-base md:text-lg font-bold tracking-tight text-slate-950">
+                      {selectedState.name} — Universities &amp; Colleges
                     </h2>
-                    <p className="text-xs text-gray-500 mt-0.5">
-                      RGPV se affiliated sabhi private colleges ke papers RGPV Bhopal card mein
-                      cover honge.
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Papers for all RGPV-affiliated private colleges are listed under RGPV Bhopal.
                     </p>
                   </div>
 
                   <div className="relative w-full md:w-72">
-                    <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 text-xs">
-                      🔍
-                    </span>
+                    <MagnifyingGlass
+                      size={15}
+                      weight="bold"
+                      className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
+                    />
                     <input
                       type="text"
                       value={collegeSearch}
                       onChange={(e) => setCollegeSearch(e.target.value)}
-                      placeholder="Search college, city, RGPV, SOIT..."
-                      className="w-full bg-gray-50 border border-gray-200 rounded-xl pl-9 pr-3 py-2 text-xs font-semibold outline-none focus:border-purple-500 focus:bg-white"
+                      placeholder="Search college, city, RGPV..."
+                      className="w-full bg-slate-50/70 border border-slate-200 rounded-xl pl-9 pr-3 py-2 text-xs font-medium outline-none focus:border-blue-600 focus:bg-white transition"
                     />
                   </div>
                 </div>
 
                 {/* City Filter Pills */}
-                <div className="flex gap-2 overflow-x-auto pb-2.5 mb-3">
+                <div className="flex gap-1.5 overflow-x-auto pb-3 mb-3">
                   {cities.map((city) => (
                     <button
                       key={city}
                       type="button"
                       onClick={() => setSelectedCity(city)}
-                      className={`px-3.5 py-1.5 rounded-full text-xs font-bold shrink-0 transition cursor-pointer ${
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold shrink-0 transition cursor-pointer ${
                         selectedCity === city
-                          ? "bg-purple-700 text-white shadow-sm"
-                          : "bg-gray-100 text-gray-600 hover:bg-purple-50 hover:text-purple-700"
+                          ? "bg-blue-600 text-white"
+                          : "bg-slate-100 text-slate-600 hover:bg-slate-200/70 hover:text-slate-900"
                       }`}
                     >
                       {city}
@@ -987,92 +1050,100 @@ export default function PyqPage() {
                           setSelectedCollege(college);
                           setPyqSearch("");
                         }}
-                        className="p-4 rounded-2xl border border-gray-200 hover:border-purple-400 hover:shadow-md bg-white text-left transition-all cursor-pointer group flex flex-col justify-between"
+                        className="p-4 rounded-xl border border-slate-200/90 hover:border-blue-400 hover:shadow-sm bg-white text-left transition-all cursor-pointer group flex flex-col justify-between"
                       >
                         <div>
-                          <div className="flex items-center justify-between gap-2 mb-1.5">
-                            <span className="text-[10px] font-extrabold bg-purple-50 text-purple-700 px-2.5 py-0.5 rounded-full">
+                          <div className="flex items-center justify-between gap-2 mb-2">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold bg-blue-50 text-blue-700 px-2 py-0.5 rounded-md">
+                              <MapPin size={11} weight="duotone" />
                               {college.city}
                             </span>
-                            <span className="text-[10px] font-bold text-gray-400">
+                            <span className="text-[11px] font-medium text-slate-400">
                               {college.type}
                             </span>
                           </div>
-                          <h3 className="text-sm font-extrabold text-gray-900 group-hover:text-purple-700 transition-colors">
+                          <h3 className="text-sm font-bold text-slate-900 group-hover:text-blue-700 transition-colors">
                             {college.shortName}
                           </h3>
-                          <p className="text-xs text-gray-500 mt-1 line-clamp-2">{college.name}</p>
+                          <p className="text-xs text-slate-500 mt-1 line-clamp-2">{college.name}</p>
                         </div>
-                        <div className="mt-3 pt-2 border-t border-gray-100 flex items-center justify-between text-[11px] font-bold text-indigo-600">
-                          <span className="truncate pr-2">{college.university}</span>
-                          <span className="shrink-0">Open PYQs →</span>
+                        <div className="mt-3.5 pt-2.5 border-t border-slate-100 flex items-center justify-between text-xs font-semibold text-slate-600 group-hover:text-blue-700">
+                          <span className="truncate pr-2 text-[11px] text-slate-500">
+                            {college.university}
+                          </span>
+                          <span className="inline-flex items-center gap-1 shrink-0 text-[11px]">
+                            View papers
+                            <ArrowRight size={13} weight="bold" />
+                          </span>
                         </div>
                       </button>
                     ))}
                   </div>
                 ) : (
-                  <div className="text-center py-12 border border-dashed border-gray-200 rounded-2xl">
-                    <p className="text-sm font-bold text-gray-600">Koi college nahi mila.</p>
-                    <p className="text-xs text-gray-400 mt-1">
-                      Agar aapka college RGPV affiliated hai toh RGPV Bhopal select karein.
+                  <div className="text-center py-12 border border-dashed border-slate-200 rounded-xl bg-slate-50/40">
+                    <Buildings size={28} weight="duotone" className="mx-auto text-slate-400 mb-2" />
+                    <p className="text-sm font-semibold text-slate-700">No matching college found</p>
+                    <p className="text-xs text-slate-500 mt-1">
+                      If your college is RGPV affiliated, select RGPV Bhopal.
                     </p>
                   </div>
                 )}
               </>
             ) : (
               <div className="text-center py-12">
-                <span className="text-4xl block mb-3">🚀</span>
-                <h2 className="text-lg font-extrabold text-gray-900">
-                  {selectedState.name} PYQs Coming Soon!
+                <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-600 flex items-center justify-center mx-auto mb-3">
+                  <Buildings size={24} weight="duotone" />
+                </div>
+                <h2 className="text-base md:text-lg font-bold text-slate-900">
+                  {selectedState.name} papers coming soon
                 </h2>
-                <p className="text-xs text-gray-500 max-w-md mx-auto mt-1.5">
-                  Abhi hamara focus Madhya Pradesh (RGPV aur MP colleges) par hai. Jald hi{" "}
-                  {selectedState.name} ke colleges bhi add kar diye jayenge.
+                <p className="text-xs text-slate-500 max-w-md mx-auto mt-1.5">
+                  Currently covering Madhya Pradesh universities (RGPV and major MP colleges).
+                  We will expand to {selectedState.name} soon.
                 </p>
-                <div className="flex items-center justify-center gap-3 mt-5">
+                <div className="flex items-center justify-center gap-2.5 mt-5">
                   <button
                     type="button"
                     onClick={() => handleStateSelect("MP")}
-                    className="bg-purple-700 text-white text-xs font-bold px-4 py-2.5 rounded-xl hover:bg-purple-800 transition cursor-pointer"
+                    className="inline-flex items-center gap-1.5 bg-slate-900 text-white text-xs font-semibold px-4 py-2.5 rounded-xl hover:bg-slate-800 transition cursor-pointer"
                   >
-                    Madhya Pradesh Dekhein →
+                    Browse Madhya Pradesh
+                    <ArrowRight size={14} weight="bold" />
                   </button>
                   <button
                     type="button"
                     onClick={() => setSelectedStateCode("")}
-                    className="bg-gray-100 text-gray-700 text-xs font-bold px-4 py-2.5 rounded-xl hover:bg-gray-200 transition cursor-pointer"
+                    className="bg-slate-100 text-slate-700 text-xs font-semibold px-4 py-2.5 rounded-xl hover:bg-slate-200/80 transition cursor-pointer"
                   >
-                    Change State
+                    Change state
                   </button>
                 </div>
               </div>
             )}
-          </div>
+          </section>
         )}
 
-        {/* STEP 3: SELECTED COLLEGE PYQ VIEW (COMPACT COURSE TABS + PORTRAIT CARDS) */}
+        {/* STEP 3: SELECTED COLLEGE PYQ VIEW */}
         {selectedState && selectedCollege && (
-          <div className="bg-white rounded-2xl md:rounded-3xl p-3.5 sm:p-5 md:p-6 border border-gray-100 shadow-sm h-auto">
+          <section className="bg-white rounded-2xl p-4 sm:p-5 md:p-6 border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
             {/* College Title & Action Bar */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-3.5 border-b border-gray-100 mb-3.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100 mb-4">
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  <span className="text-[10px] font-extrabold bg-green-100 text-green-700 px-2 py-0.5 rounded-full">
-                    {selectedState.code} • {selectedCollege.city}
+                  <span className="text-[11px] font-semibold bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md">
+                    {selectedState.code} · {selectedCollege.city}
                   </span>
-                  <span className="text-[10px] font-extrabold bg-blue-50 text-blue-700 px-2 py-0.5 rounded-full">
-                    FREE PYQs
+                  <span className="text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/60 px-2 py-0.5 rounded-md">
+                    Free
                   </span>
-                  <span className="text-[10px] font-extrabold bg-purple-50 text-purple-700 px-2 py-0.5 rounded-full">
+                  <span className="text-[11px] font-semibold bg-blue-50 text-blue-700 px-2 py-0.5 rounded-md tabular-nums">
                     {visiblePyqs.length} {visiblePyqs.length === 1 ? "Paper" : "Papers"}
                   </span>
                 </div>
-                <h2 className="text-base md:text-xl font-extrabold text-gray-900 mt-1 leading-snug">
+                <h2 className="text-base md:text-xl font-bold tracking-tight text-slate-950 mt-1.5 leading-snug">
                   {selectedCollege.name}
                 </h2>
-                <p className="text-[11px] md:text-xs text-gray-500">
-                  {selectedCollege.university}
-                </p>
+                <p className="text-xs text-slate-500 mt-0.5">{selectedCollege.university}</p>
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
@@ -1080,9 +1151,10 @@ export default function PyqPage() {
                   <button
                     type="button"
                     onClick={openUploadModal}
-                    className="bg-purple-600 text-white text-xs font-bold px-3.5 py-2 rounded-xl hover:bg-purple-700 transition shadow-sm flex items-center gap-1 cursor-pointer"
+                    className="bg-blue-600 text-white text-xs font-semibold px-3.5 py-2 rounded-xl hover:bg-blue-700 transition inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    <span className="text-sm leading-none">+</span> Upload PYQ
+                    <Plus size={14} weight="bold" />
+                    Upload PYQ
                   </button>
                 )}
                 <button
@@ -1091,19 +1163,21 @@ export default function PyqPage() {
                     setSelectedCollege(null);
                     setPyqSearch("");
                   }}
-                  className="text-xs font-bold text-purple-700 bg-purple-50 hover:bg-purple-100 px-3 py-2 rounded-xl transition cursor-pointer"
+                  className="text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200/80 px-3 py-2 rounded-xl transition cursor-pointer"
                 >
-                  Change College
+                  Change college
                 </button>
               </div>
             </div>
 
             {/* Compact Course Tabs + Branch + Semester Filters + Quick Search */}
-            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3 mb-5 pb-4 border-b border-gray-100">
-              <div className="space-y-2.5 min-w-0 flex-1">
-                {/* Course Tabs (Compact Horizontal Strip) */}
+            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mb-5 pb-4 border-b border-slate-100">
+              <div className="space-y-3 min-w-0 flex-1">
+                {/* Course Tabs */}
                 <div>
-                  <p className="text-[11px] font-extrabold text-gray-600 mb-1.5">Course:</p>
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                    Course
+                  </p>
                   <div className="flex flex-nowrap md:flex-wrap gap-1.5 overflow-x-auto pb-1">
                     {COURSE_GROUPS.map((course) => {
                       const active = selectedCourseId === course.id;
@@ -1112,10 +1186,10 @@ export default function PyqPage() {
                           key={course.id}
                           type="button"
                           onClick={() => handleCourseSelect(course.id)}
-                          className={`px-3 py-1.5 rounded-xl text-xs font-extrabold transition cursor-pointer shrink-0 border ${
+                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer shrink-0 border ${
                             active
-                              ? "bg-[#0A1944] text-white border-[#0A1944] shadow-sm"
-                              : "bg-gray-50 text-gray-700 border-gray-200 hover:bg-purple-50 hover:border-purple-200 hover:text-purple-700"
+                              ? "bg-slate-900 text-white border-slate-900"
+                              : "bg-white text-slate-700 border-slate-200 hover:border-slate-300 hover:bg-slate-50"
                           }`}
                         >
                           {course.shortName}
@@ -1125,10 +1199,10 @@ export default function PyqPage() {
                   </div>
                 </div>
 
-                {/* Branch Filter (Only Active Course's Branches — Clean & Compact) */}
+                {/* Branch Filter (Only Active Course) */}
                 <div>
-                  <p className="text-[11px] font-extrabold text-gray-600 mb-1.5">
-                    {activeCourse.shortName} Branch:
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                    {activeCourse.shortName} Branch
                   </p>
                   <div className="flex flex-nowrap md:flex-wrap gap-1.5 overflow-x-auto pb-1">
                     {activeCourse.branches.map((br) => (
@@ -1136,10 +1210,10 @@ export default function PyqPage() {
                         key={br.value}
                         type="button"
                         onClick={() => setSelectedBranch(br.value)}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer shrink-0 ${
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer shrink-0 ${
                           selectedBranch === br.value
-                            ? "bg-purple-700 text-white shadow-sm"
-                            : "bg-gray-100 text-gray-700 hover:bg-purple-50 hover:text-purple-700"
+                            ? "bg-blue-600 text-white"
+                            : "bg-slate-100 text-slate-700 hover:bg-slate-200/70"
                         }`}
                       >
                         {br.label}
@@ -1150,17 +1224,19 @@ export default function PyqPage() {
 
                 {/* Semester Filter */}
                 <div>
-                  <p className="text-[11px] font-extrabold text-gray-600 mb-1.5">Semester:</p>
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                    Semester
+                  </p>
                   <div className="flex flex-nowrap md:flex-wrap gap-1.5 overflow-x-auto pb-1">
                     {SEMESTERS.map((sem) => (
                       <button
                         key={sem}
                         type="button"
                         onClick={() => setSelectedSem(sem)}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer shrink-0 ${
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer shrink-0 border ${
                           selectedSem === sem
-                            ? "bg-indigo-600 text-white shadow-sm"
-                            : "bg-gray-50 text-gray-600 border border-gray-200 hover:bg-indigo-50"
+                            ? "bg-blue-50 text-blue-700 border-blue-300"
+                            : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
                         }`}
                       >
                         {sem}
@@ -1172,37 +1248,39 @@ export default function PyqPage() {
 
               {/* Search within uploaded PYQs */}
               <div className="relative w-full lg:w-64 shrink-0">
-                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs">
-                  🔍
-                </span>
+                <MagnifyingGlass
+                  size={15}
+                  weight="bold"
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                />
                 <input
                   type="text"
                   value={pyqSearch}
                   onChange={(e) => setPyqSearch(e.target.value)}
                   placeholder="Filter subject, code, year..."
-                  className="w-full bg-gray-50 border border-gray-200 rounded-xl pl-8 pr-3 py-2 text-xs font-semibold outline-none focus:border-purple-500 focus:bg-white"
+                  className="w-full bg-slate-50/70 border border-slate-200 rounded-xl pl-8 pr-3 py-2 text-xs font-medium outline-none focus:border-blue-600 focus:bg-white transition"
                 />
               </div>
             </div>
 
-            {/* Unlimited Portrait PYQ Cards Grid */}
+            {/* Portrait PYQ Cards Grid */}
             {isLoadingPyqs ? (
-              <div className="flex justify-center items-center py-14">
-                <div className="animate-spin rounded-full h-9 w-9 border-b-2 border-purple-700"></div>
+              <div className="flex justify-center items-center py-16">
+                <div className="animate-spin rounded-full h-8 w-8 border-2 border-slate-200 border-t-blue-600" />
               </div>
             ) : visiblePyqs.length > 0 ? (
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3.5 md:gap-4">
                 {visiblePyqs.map((pyq) => (
-                  <div
+                  <article
                     key={pyq.id}
-                    className="group bg-white rounded-2xl p-2.5 sm:p-3 border border-gray-200 hover:border-purple-300 shadow-sm hover:shadow-md transition-all flex flex-col h-full"
+                    className="group bg-white rounded-2xl p-2.5 sm:p-3 border border-slate-200/90 hover:border-blue-300 hover:shadow-md transition-all flex flex-col h-full"
                   >
-                    {/* Tall Portrait PDF Preview Area (Click to Open) */}
+                    {/* Tall Portrait PDF Preview Area */}
                     <div
                       onClick={() => handleOpenPyq(pyq)}
-                      className="w-full aspect-[3/4] rounded-xl mb-2.5 overflow-hidden relative border border-gray-200 bg-gradient-to-b from-purple-50 via-white to-indigo-50 cursor-pointer flex flex-col justify-between"
+                      className="w-full aspect-[3/4] rounded-xl mb-2.5 overflow-hidden relative border border-slate-200/80 bg-slate-50 cursor-pointer flex flex-col justify-between"
                     >
-                      {/* Admin Floating Pencil Icon */}
+                      {/* Admin Floating Edit Icon */}
                       {isAdmin && (
                         <button
                           type="button"
@@ -1211,26 +1289,26 @@ export default function PyqPage() {
                             e.stopPropagation();
                             openEditModal(pyq);
                           }}
-                          className="absolute top-2 left-2 z-30 w-7 h-7 bg-white/95 hover:bg-purple-600 hover:text-white text-purple-700 rounded-full flex items-center justify-center text-xs shadow-md transition-colors cursor-pointer"
+                          className="absolute top-2 left-2 z-30 w-7 h-7 bg-white/95 hover:bg-slate-900 hover:text-white text-slate-700 border border-slate-200/80 rounded-lg flex items-center justify-center shadow-sm transition-colors cursor-pointer"
                         >
-                          ✏️
+                          <PencilSimple size={13} weight="bold" />
                         </button>
                       )}
 
                       {/* Top Right Badges */}
                       <div className="absolute top-2 right-2 z-20 flex flex-col items-end gap-1">
-                        <span className="bg-red-500 text-white text-[9px] font-extrabold px-1.5 py-0.5 rounded shadow-sm">
+                        <span className="bg-slate-900/85 backdrop-blur-xs text-white text-[9px] font-bold tracking-wide px-1.5 py-0.5 rounded">
                           PDF
                         </span>
-                        <span className="bg-green-600 text-white text-[9px] font-extrabold px-1.5 py-0.5 rounded shadow-sm">
+                        <span className="bg-emerald-600 text-white text-[9px] font-bold tracking-wide px-1.5 py-0.5 rounded">
                           FREE
                         </span>
                       </div>
 
-                      {/* Desktop Live PDF First-Page Preview + Clean Styled Fallback */}
+                      {/* Desktop Live PDF First-Page Preview + Mobile Fallback */}
                       {!isMobileView && isSafePdfUrl(pyq.file_path) ? (
                         <>
-                          <div className="absolute inset-0 z-10 bg-transparent group-hover:bg-purple-900/5 transition-colors" />
+                          <div className="absolute inset-0 z-10 bg-transparent group-hover:bg-slate-900/5 transition-colors" />
                           <iframe
                             src={`${pyq.file_path}#toolbar=0&navpanes=0&scrollbar=0&view=FitH`}
                             loading="lazy"
@@ -1239,33 +1317,33 @@ export default function PyqPage() {
                           />
                         </>
                       ) : (
-                        <div className="w-full h-full p-3 pt-10 flex flex-col items-center justify-center text-center">
-                          <div className="w-11 h-11 rounded-2xl bg-purple-100 text-purple-700 flex items-center justify-center text-2xl mb-2 shadow-inner">
-                            📄
+                        <div className="w-full h-full p-3 pt-10 flex flex-col items-center justify-center text-center bg-gradient-to-b from-slate-50 to-white">
+                          <div className="w-11 h-11 rounded-xl bg-blue-50 text-blue-600 border border-blue-100 flex items-center justify-center mb-2.5">
+                            <FilePdf size={24} weight="duotone" />
                           </div>
-                          <span className="text-[10px] font-extrabold uppercase tracking-wider text-purple-700 bg-purple-100/80 px-2 py-0.5 rounded-full">
+                          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-600 bg-slate-100 px-2 py-0.5 rounded">
                             {pyq.semester}
                           </span>
-                          <p className="text-xs font-extrabold text-gray-800 mt-2 line-clamp-3 leading-snug">
+                          <p className="text-xs font-bold text-slate-800 mt-2 line-clamp-3 leading-snug">
                             {pyq.title}
                           </p>
                           {(pyq.subject_code || pyq.exam_year) && (
-                            <p className="text-[10px] font-bold text-indigo-600 mt-1.5">
-                              {[pyq.subject_code, pyq.exam_year].filter(Boolean).join(" • ")}
+                            <p className="text-[10px] font-semibold text-blue-600 mt-1.5">
+                              {[pyq.subject_code, pyq.exam_year].filter(Boolean).join(" · ")}
                             </p>
                           )}
                         </div>
                       )}
 
                       {/* Bottom Strip inside Preview Box */}
-                      <div className="absolute bottom-0 inset-x-0 z-20 bg-gradient-to-t from-gray-900/85 via-gray-900/50 to-transparent px-2.5 py-2 flex items-center justify-between text-white">
-                        <span className="text-[10px] font-extrabold truncate">
+                      <div className="absolute bottom-0 inset-x-0 z-20 bg-gradient-to-t from-slate-950/85 via-slate-950/45 to-transparent px-2.5 py-2 flex items-center justify-between text-white">
+                        <span className="text-[10px] font-semibold truncate">
                           {pyq.semester}
-                          {pyq.exam_year ? ` • ${pyq.exam_year}` : ""}
+                          {pyq.exam_year ? ` · ${pyq.exam_year}` : ""}
                         </span>
                         <span
                           title={pyq.branch}
-                          className="text-[9px] font-bold bg-white/20 backdrop-blur-sm px-1.5 py-0.5 rounded shrink-0 ml-1 max-w-[96px] truncate"
+                          className="text-[9px] font-semibold bg-white/20 backdrop-blur-xs px-1.5 py-0.5 rounded shrink-0 ml-1 max-w-[96px] truncate"
                         >
                           {formatBranchLabel(pyq.branch)}
                         </span>
@@ -1275,32 +1353,34 @@ export default function PyqPage() {
                     {/* Title & Meta Info */}
                     <h3
                       title={pyq.title}
-                      className="text-xs sm:text-[13px] font-extrabold text-gray-900 leading-snug line-clamp-2 mb-1"
+                      className="text-xs sm:text-[13px] font-bold text-slate-900 leading-snug line-clamp-2 mb-1"
                     >
                       {pyq.title}
                     </h3>
-                    <p className="text-[10px] sm:text-[11px] font-semibold text-gray-500 truncate mb-2.5">
-                      {pyq.subject_code ? `${pyq.subject_code} • ` : ""}
+                    <p className="text-[10px] sm:text-[11px] font-medium text-slate-500 truncate mb-3">
+                      {pyq.subject_code ? `${pyq.subject_code} · ` : ""}
                       {pyq.file_size || "PDF"}
                     </p>
 
-                    {/* Action Buttons pinned to bottom */}
+                    {/* Action Buttons */}
                     <div className="mt-auto space-y-1.5">
                       <div className="grid grid-cols-2 gap-1.5">
                         <button
                           type="button"
                           onClick={() => handleOpenPyq(pyq)}
-                          className="w-full bg-purple-600 text-white py-2 px-1.5 rounded-xl text-[10px] sm:text-[11px] font-extrabold hover:bg-purple-700 transition shadow-sm cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap"
+                          className="w-full bg-slate-900 text-white py-2 px-1.5 rounded-xl text-[11px] font-semibold hover:bg-slate-800 transition cursor-pointer inline-flex items-center justify-center gap-1 whitespace-nowrap"
                         >
-                          <span>👁️</span> Open
+                          <Eye size={13} weight="bold" />
+                          Open
                         </button>
                         <button
                           type="button"
                           disabled={downloadingId === pyq.id}
                           onClick={() => handleDownloadPyq(pyq)}
-                          className="w-full bg-blue-600 text-white py-2 px-1.5 rounded-xl text-[10px] sm:text-[11px] font-extrabold hover:bg-blue-700 disabled:opacity-60 transition shadow-sm cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap"
+                          className="w-full bg-blue-600 text-white py-2 px-1.5 rounded-xl text-[11px] font-semibold hover:bg-blue-700 disabled:opacity-60 transition cursor-pointer inline-flex items-center justify-center gap-1 whitespace-nowrap"
                         >
-                          <span>⬇️</span> {downloadingId === pyq.id ? "..." : "Download"}
+                          <DownloadSimple size={13} weight="bold" />
+                          {downloadingId === pyq.id ? "..." : "Save"}
                         </button>
                       </div>
 
@@ -1309,89 +1389,96 @@ export default function PyqPage() {
                           <button
                             type="button"
                             onClick={() => openEditModal(pyq)}
-                            className="w-full text-purple-600 hover:text-white hover:bg-purple-600 text-[10px] font-bold py-1.5 border border-purple-200 rounded-lg transition cursor-pointer flex items-center justify-center gap-1"
+                            className="w-full text-slate-700 hover:bg-slate-100 text-[10px] font-semibold py-1.5 border border-slate-200 rounded-lg transition cursor-pointer inline-flex items-center justify-center gap-1"
                           >
-                            ✏️ Edit
+                            <PencilSimple size={12} weight="bold" />
+                            Edit
                           </button>
                           <button
                             type="button"
-                            onClick={() => handleAdminDeletePyq(pyq.id)}
-                            className="w-full text-red-500 hover:text-white hover:bg-red-500 text-[10px] font-bold py-1.5 border border-red-100 rounded-lg transition cursor-pointer flex items-center justify-center gap-1"
+                            onClick={() => setDeleteTarget(pyq)}
+                            className="w-full text-red-600 hover:text-white hover:bg-red-600 text-[10px] font-semibold py-1.5 border border-red-200 rounded-lg transition cursor-pointer inline-flex items-center justify-center gap-1"
                           >
-                            🗑️ Delete
+                            <Trash size={12} weight="bold" />
+                            Delete
                           </button>
                         </div>
                       )}
                     </div>
-                  </div>
+                  </article>
                 ))}
               </div>
             ) : (
-              <div className="text-center py-12 bg-[#F4F7FE] rounded-2xl border border-dashed border-purple-200">
-                <span className="text-3xl block mb-2">📄</span>
-                <h3 className="text-sm md:text-base font-extrabold text-gray-800">
+              <div className="text-center py-14 bg-slate-50/70 rounded-xl border border-dashed border-slate-200">
+                <div className="w-11 h-11 rounded-xl bg-white border border-slate-200 text-slate-400 flex items-center justify-center mx-auto mb-3">
+                  <Files size={22} weight="duotone" />
+                </div>
+                <h3 className="text-sm md:text-base font-bold text-slate-800">
                   {pyqSearch.trim()
-                    ? `No PYQs matched "${pyqSearch.trim()}"`
-                    : `${selectedCollege.shortName} — ${selectedBranchDisplay} (${selectedSem}) PYQs`}
+                    ? `No papers matched "${pyqSearch.trim()}"`
+                    : `${selectedCollege.shortName} — ${selectedBranchDisplay} (${selectedSem})`}
                 </h3>
-                <p className="text-xs text-gray-500 mt-1 max-w-md mx-auto px-3">
+                <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto px-3">
                   {pyqSearch.trim()
-                    ? "Search clear karke sabhi papers dekhein."
+                    ? "Try clearing the search query to see all papers in this branch."
                     : isAdmin
-                    ? "Upar + Upload PYQ button dabakar is selection ke free question papers upload karein."
-                    : "Is selection ke Previous Year Question Papers jald hi Admin dwara upload kiye jayenge."}
+                    ? "Use the Upload PYQ button above to add papers for this selection."
+                    : "Papers for this branch and semester will be uploaded soon."}
                 </p>
               </div>
             )}
-          </div>
+          </section>
         )}
 
-        {/* ======= FULL-SCREEN IN-APP PDF VIEWER MODAL (WITH BACK BUTTON) ======= */}
+        {/* ======= FULL-SCREEN IN-APP PDF VIEWER MODAL ======= */}
         {viewingPyq && (
-          <div className="fixed inset-0 z-50 bg-gray-950/95 flex flex-col">
+          <div className="fixed inset-0 z-50 bg-slate-950/95 flex flex-col">
             {/* Top Viewer Bar */}
-            <div className="bg-white border-b border-gray-200 px-3 sm:px-5 py-3 flex items-center justify-between gap-2 shrink-0 shadow-sm">
+            <div className="bg-white border-b border-slate-200 px-3 sm:px-5 py-3 flex items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
                 <button
                   type="button"
                   onClick={() => setViewingPyq(null)}
-                  className="bg-gray-100 hover:bg-purple-100 text-gray-800 hover:text-purple-700 font-extrabold text-xs px-3 py-2 rounded-xl transition cursor-pointer shrink-0 flex items-center gap-1"
+                  className="bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold text-xs px-3 py-2 rounded-xl transition cursor-pointer shrink-0 inline-flex items-center gap-1.5"
                 >
-                  ← Back
+                  <ArrowLeft size={14} weight="bold" />
+                  Back
                 </button>
                 <div className="min-w-0">
-                  <h3 className="text-xs sm:text-sm font-extrabold text-gray-900 truncate">
+                  <h3 className="text-xs sm:text-sm font-bold text-slate-900 truncate">
                     {viewingPyq.title}
                   </h3>
-                  <p className="text-[10px] text-gray-500 truncate">
-                    {formatBranchLabel(viewingPyq.branch)} • {viewingPyq.semester}
-                    {viewingPyq.exam_year ? ` • ${viewingPyq.exam_year}` : ""}
+                  <p className="text-[11px] text-slate-500 truncate">
+                    {formatBranchLabel(viewingPyq.branch)} · {viewingPyq.semester}
+                    {viewingPyq.exam_year ? ` · ${viewingPyq.exam_year}` : ""}
                   </p>
                 </div>
               </div>
 
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex items-center gap-2 shrink-0">
                 <a
                   href={viewingPyq.file_path}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="hidden sm:inline-flex items-center gap-1 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold px-3 py-2 rounded-xl transition"
+                  className="hidden sm:inline-flex items-center gap-1 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold px-3 py-2 rounded-xl transition"
                 >
-                  ↗ New Tab
+                  New Tab
+                  <ArrowUpRight size={13} weight="bold" />
                 </a>
                 <button
                   type="button"
                   disabled={downloadingId === viewingPyq.id}
                   onClick={() => handleDownloadPyq(viewingPyq)}
-                  className="bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold px-3 py-2 rounded-xl transition cursor-pointer flex items-center gap-1 shadow-sm"
+                  className="bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold px-3.5 py-2 rounded-xl transition cursor-pointer inline-flex items-center gap-1.5"
                 >
-                  ⬇️ {downloadingId === viewingPyq.id ? "Saving..." : "Download"}
+                  <DownloadSimple size={14} weight="bold" />
+                  {downloadingId === viewingPyq.id ? "Saving..." : "Download"}
                 </button>
               </div>
             </div>
 
             {/* PDF Content Frame */}
-            <div className="flex-1 w-full bg-gray-900 relative overflow-hidden">
+            <div className="flex-1 w-full bg-slate-900 relative overflow-hidden">
               <iframe
                 src={
                   isMobileView
@@ -1407,15 +1494,16 @@ export default function PyqPage() {
 
             {/* Mobile Helper Bar */}
             {isMobileView && (
-              <div className="bg-gray-900 text-gray-300 px-3 py-2 text-[11px] flex items-center justify-between border-t border-gray-800 shrink-0">
+              <div className="bg-slate-900 text-slate-300 px-3.5 py-2.5 text-[11px] flex items-center justify-between border-t border-slate-800 shrink-0">
                 <span>Preview load na ho toh direct open karein:</span>
                 <a
                   href={viewingPyq.file_path}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-purple-300 font-bold underline ml-2 shrink-0"
+                  className="inline-flex items-center gap-1 text-blue-400 font-semibold underline ml-2 shrink-0"
                 >
-                  Open PDF ↗
+                  Open PDF
+                  <ArrowUpRight size={12} weight="bold" />
                 </a>
               </div>
             )}
@@ -1425,42 +1513,45 @@ export default function PyqPage() {
         {/* ======= ADMIN UPLOAD PYQ MODAL ======= */}
         {isAdmin && showUploadModal && selectedCollege && (
           <div
-            className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+            className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-50 flex items-center justify-center p-4"
             onClick={() => !isUploading && setShowUploadModal(false)}
           >
             <div
-              className="bg-white p-6 rounded-3xl shadow-2xl max-w-md w-full relative max-h-[90vh] overflow-y-auto"
+              className="bg-white p-6 rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full relative max-h-[90vh] overflow-y-auto"
               onClick={(e) => e.stopPropagation()}
             >
               <button
                 type="button"
                 disabled={isUploading}
                 onClick={() => setShowUploadModal(false)}
-                className="absolute top-4 right-4 text-gray-400 hover:text-gray-900 font-bold text-xl cursor-pointer disabled:opacity-40"
+                aria-label="Close modal"
+                className="absolute top-4 right-4 w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center transition cursor-pointer disabled:opacity-40"
               >
-                ✕
+                <X size={17} weight="bold" />
               </button>
-              <h2 className="text-xl font-extrabold text-gray-900 mb-1">Upload Free PYQ PDF</h2>
-              <p className="text-xs text-purple-700 font-bold mb-4">
+              <h2 className="text-lg font-bold text-slate-950 mb-0.5">Upload Free PYQ</h2>
+              <p className="text-xs text-blue-600 font-semibold mb-4">
                 {selectedCollege.shortName} ({selectedState?.name})
               </p>
 
               <form onSubmit={handleAdminUploadPyq} className="space-y-3.5">
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 mb-1">Paper Title</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Paper Title
+                  </label>
                   <input
                     required
                     type="text"
                     value={uploadTitle}
                     onChange={(e) => setUploadTitle(e.target.value)}
                     placeholder="e.g. Data Structures Dec 2024"
-                    className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-semibold outline-none focus:border-purple-500"
+                    className="w-full border border-slate-200 rounded-xl p-2.5 text-sm font-medium outline-none focus:border-blue-600"
                   />
                 </div>
 
                 <div className="flex gap-3">
                   <div className="flex-1">
-                    <label className="block text-xs font-bold text-gray-700 mb-1">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
                       Subject Code (Opt.)
                     </label>
                     <input
@@ -1468,11 +1559,11 @@ export default function PyqPage() {
                       value={uploadSubjectCode}
                       onChange={(e) => setUploadSubjectCode(e.target.value)}
                       placeholder="e.g. CS-303"
-                      className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-semibold outline-none focus:border-purple-500"
+                      className="w-full border border-slate-200 rounded-xl p-2.5 text-sm font-medium outline-none focus:border-blue-600"
                     />
                   </div>
                   <div className="flex-1">
-                    <label className="block text-xs font-bold text-gray-700 mb-1">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
                       Exam Year / Session
                     </label>
                     <input
@@ -1480,7 +1571,7 @@ export default function PyqPage() {
                       value={uploadExamYear}
                       onChange={(e) => setUploadExamYear(e.target.value)}
                       placeholder="e.g. Dec 2024"
-                      className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-semibold outline-none focus:border-purple-500"
+                      className="w-full border border-slate-200 rounded-xl p-2.5 text-sm font-medium outline-none focus:border-blue-600"
                     />
                   </div>
                 </div>
@@ -1490,11 +1581,13 @@ export default function PyqPage() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 mb-1">Semester</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Semester
+                  </label>
                   <select
                     value={uploadSemester}
                     onChange={(e) => setUploadSemester(e.target.value)}
-                    className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-bold bg-white outline-none focus:border-purple-500"
+                    className="w-full border border-slate-200 rounded-xl p-2.5 text-sm font-semibold bg-white outline-none focus:border-blue-600"
                   >
                     {UPLOAD_SEMESTERS.map((sem) => (
                       <option key={sem} value={sem}>
@@ -1504,7 +1597,7 @@ export default function PyqPage() {
                   </select>
                 </div>
 
-                <div className="border-2 border-dashed border-purple-200 rounded-xl p-4 text-center hover:bg-purple-50/40 transition">
+                <div className="border-2 border-dashed border-slate-200 rounded-xl p-4 text-center hover:border-blue-400 hover:bg-blue-50/30 transition">
                   <input
                     type="file"
                     accept=".pdf,application/pdf"
@@ -1513,9 +1606,12 @@ export default function PyqPage() {
                     className="hidden"
                     id="pyqPdfUpload"
                   />
-                  <label htmlFor="pyqPdfUpload" className="cursor-pointer flex flex-col items-center">
-                    <span className="text-2xl mb-1">📄</span>
-                    <span className="text-xs font-extrabold text-purple-700 line-clamp-1">
+                  <label
+                    htmlFor="pyqPdfUpload"
+                    className="cursor-pointer flex flex-col items-center gap-1.5"
+                  >
+                    <UploadSimple size={22} weight="duotone" className="text-blue-600" />
+                    <span className="text-xs font-semibold text-slate-700 line-clamp-1">
                       {uploadFile ? uploadFile.name : "Select PYQ PDF File (Required)"}
                     </span>
                   </label>
@@ -1524,7 +1620,7 @@ export default function PyqPage() {
                 <button
                   type="submit"
                   disabled={isUploading}
-                  className="w-full bg-purple-600 text-white font-bold p-3 rounded-xl text-sm hover:bg-purple-700 disabled:opacity-60 transition shadow-md cursor-pointer"
+                  className="w-full bg-blue-600 text-white font-semibold p-3 rounded-xl text-sm hover:bg-blue-700 disabled:opacity-60 transition cursor-pointer"
                 >
                   {isUploading ? "Uploading..." : "Upload Free PYQ"}
                 </button>
@@ -1533,62 +1629,65 @@ export default function PyqPage() {
           </div>
         )}
 
-        {/* ======= ADMIN EDIT PYQ MODAL (✏️ PENCIL) ======= */}
+        {/* ======= ADMIN EDIT PYQ MODAL ======= */}
         {isAdmin && editingPyq && (
           <div
-            className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+            className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-50 flex items-center justify-center p-4"
             onClick={() => !isUpdating && setEditingPyq(null)}
           >
             <div
-              className="bg-white p-6 rounded-3xl shadow-2xl max-w-md w-full relative max-h-[90vh] overflow-y-auto"
+              className="bg-white p-6 rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full relative max-h-[90vh] overflow-y-auto"
               onClick={(e) => e.stopPropagation()}
             >
               <button
                 type="button"
                 disabled={isUpdating}
                 onClick={() => setEditingPyq(null)}
-                className="absolute top-4 right-4 text-gray-400 hover:text-gray-900 font-bold text-xl cursor-pointer disabled:opacity-40"
+                aria-label="Close modal"
+                className="absolute top-4 right-4 w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center transition cursor-pointer disabled:opacity-40"
               >
-                ✕
+                <X size={17} weight="bold" />
               </button>
-              <h2 className="text-xl font-extrabold text-gray-900 mb-1">✏️ Edit PYQ Paper</h2>
-              <p className="text-xs text-purple-700 font-bold mb-4">
+              <h2 className="text-lg font-bold text-slate-950 mb-0.5">Edit PYQ Paper</h2>
+              <p className="text-xs text-blue-600 font-semibold mb-4">
                 {selectedCollege?.shortName || editingPyq.college_id}
               </p>
 
               <form onSubmit={handleAdminUpdatePyq} className="space-y-3.5">
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 mb-1">Paper Title</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Paper Title
+                  </label>
                   <input
                     required
                     type="text"
                     value={editTitle}
                     onChange={(e) => setEditTitle(e.target.value)}
-                    className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-semibold outline-none focus:border-purple-500"
+                    className="w-full border border-slate-200 rounded-xl p-2.5 text-sm font-medium outline-none focus:border-blue-600"
                   />
                 </div>
 
                 <div className="flex gap-3">
                   <div className="flex-1">
-                    <label className="block text-xs font-bold text-gray-700 mb-1">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
                       Subject Code (Opt.)
                     </label>
                     <input
                       type="text"
                       value={editSubjectCode}
                       onChange={(e) => setEditSubjectCode(e.target.value)}
-                      className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-semibold outline-none focus:border-purple-500"
+                      className="w-full border border-slate-200 rounded-xl p-2.5 text-sm font-medium outline-none focus:border-blue-600"
                     />
                   </div>
                   <div className="flex-1">
-                    <label className="block text-xs font-bold text-gray-700 mb-1">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
                       Exam Year / Session
                     </label>
                     <input
                       type="text"
                       value={editExamYear}
                       onChange={(e) => setEditExamYear(e.target.value)}
-                      className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-semibold outline-none focus:border-purple-500"
+                      className="w-full border border-slate-200 rounded-xl p-2.5 text-sm font-medium outline-none focus:border-blue-600"
                     />
                   </div>
                 </div>
@@ -1598,11 +1697,13 @@ export default function PyqPage() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 mb-1">Semester</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Semester
+                  </label>
                   <select
                     value={editSemester}
                     onChange={(e) => setEditSemester(e.target.value)}
-                    className="w-full border border-gray-200 rounded-xl p-2.5 text-sm font-bold bg-white outline-none focus:border-purple-500"
+                    className="w-full border border-slate-200 rounded-xl p-2.5 text-sm font-semibold bg-white outline-none focus:border-blue-600"
                   >
                     {UPLOAD_SEMESTERS.map((sem) => (
                       <option key={sem} value={sem}>
@@ -1612,7 +1713,7 @@ export default function PyqPage() {
                   </select>
                 </div>
 
-                <div className="border-2 border-dashed border-purple-200 rounded-xl p-4 text-center hover:bg-purple-50/40 transition">
+                <div className="border-2 border-dashed border-slate-200 rounded-xl p-4 text-center hover:border-blue-400 hover:bg-blue-50/30 transition">
                   <input
                     type="file"
                     accept=".pdf,application/pdf"
@@ -1620,9 +1721,12 @@ export default function PyqPage() {
                     className="hidden"
                     id="pyqPdfEdit"
                   />
-                  <label htmlFor="pyqPdfEdit" className="cursor-pointer flex flex-col items-center">
-                    <span className="text-2xl mb-1">📄</span>
-                    <span className="text-xs font-extrabold text-purple-700 line-clamp-1">
+                  <label
+                    htmlFor="pyqPdfEdit"
+                    className="cursor-pointer flex flex-col items-center gap-1.5"
+                  >
+                    <UploadSimple size={22} weight="duotone" className="text-blue-600" />
+                    <span className="text-xs font-semibold text-slate-700 line-clamp-1">
                       {editFile ? editFile.name : "Replace PYQ PDF (Optional)"}
                     </span>
                   </label>
@@ -1631,11 +1735,53 @@ export default function PyqPage() {
                 <button
                   type="submit"
                   disabled={isUpdating}
-                  className="w-full bg-purple-600 text-white font-bold p-3 rounded-xl text-sm hover:bg-purple-700 disabled:opacity-60 transition shadow-md cursor-pointer"
+                  className="w-full bg-slate-900 text-white font-semibold p-3 rounded-xl text-sm hover:bg-slate-800 disabled:opacity-60 transition cursor-pointer"
                 >
-                  {isUpdating ? "Saving..." : "Save PYQ Changes"}
+                  {isUpdating ? "Saving..." : "Save Changes"}
                 </button>
               </form>
+            </div>
+          </div>
+        )}
+
+        {/* ======= IN-APP DELETE CONFIRMATION MODAL ======= */}
+        {isAdmin && deleteTarget && (
+          <div
+            className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-50 flex items-center justify-center p-4"
+            onClick={() => !isDeleting && setDeleteTarget(null)}
+          >
+            <div
+              className="bg-white p-6 rounded-2xl border border-slate-200 shadow-2xl max-w-sm w-full space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="w-11 h-11 rounded-xl bg-red-50 text-red-600 border border-red-100 flex items-center justify-center">
+                <Trash size={20} weight="duotone" />
+              </div>
+              <div>
+                <h2 className="text-base font-bold text-slate-950">Delete PYQ paper?</h2>
+                <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                  <span className="font-semibold text-slate-700">{deleteTarget.title}</span>{" "}
+                  permanently delete ho jayega aur students ko nahi dikhega.
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={isDeleting}
+                  onClick={() => setDeleteTarget(null)}
+                  className="bg-slate-100 hover:bg-slate-200/80 text-slate-700 font-semibold py-2.5 rounded-xl text-xs transition cursor-pointer disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={isDeleting}
+                  onClick={confirmDeletePyq}
+                  className="bg-red-600 hover:bg-red-700 text-white font-semibold py-2.5 rounded-xl text-xs transition cursor-pointer disabled:opacity-60"
+                >
+                  {isDeleting ? "Deleting..." : "Delete"}
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -1643,41 +1789,42 @@ export default function PyqPage() {
         {/* ======= STUDENT LOGIN MODAL ======= */}
         {showLoginModal && (
           <div
-            className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+            className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-50 flex items-center justify-center p-4"
             onClick={() => setShowLoginModal(false)}
           >
             <div
-              className="bg-white p-6 rounded-3xl shadow-2xl max-w-sm w-full relative text-center space-y-4"
+              className="bg-white p-6 rounded-2xl border border-slate-200 shadow-2xl max-w-sm w-full relative text-center space-y-4"
               onClick={(e) => e.stopPropagation()}
             >
               <button
                 type="button"
                 onClick={() => setShowLoginModal(false)}
-                className="absolute top-4 right-4 text-gray-400 hover:text-gray-900 font-bold text-xl cursor-pointer"
+                aria-label="Close login modal"
+                className="absolute top-4 right-4 w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center transition cursor-pointer"
               >
-                ✕
+                <X size={17} weight="bold" />
               </button>
-              <div className="w-14 h-14 bg-purple-100 text-purple-700 rounded-2xl flex items-center justify-center text-2xl mx-auto">
-                🔒
+              <div className="w-12 h-12 bg-blue-50 text-blue-600 border border-blue-100 rounded-2xl flex items-center justify-center mx-auto">
+                <LockSimple size={24} weight="duotone" />
               </div>
               <div>
-                <h2 className="text-lg font-extrabold text-gray-900">Free Login Required</h2>
-                <p className="text-xs text-gray-500 mt-1">
-                  Free PYQ PDF open aur download karne ke liye 1-click Google login karein.
+                <h2 className="text-base font-bold text-slate-950">Sign in to access PYQs</h2>
+                <p className="text-xs text-slate-500 mt-1">
+                  Free PYQ PDFs open aur download karne ke liye apne Google account se login karein.
                 </p>
               </div>
-              <div className="space-y-2.5">
+              <div className="space-y-2">
                 <button
                   type="button"
                   onClick={() => handleSocialLogin("google")}
-                  className="w-full bg-purple-600 hover:bg-purple-700 text-white font-extrabold py-3 rounded-xl text-sm shadow-md transition cursor-pointer"
+                  className="w-full bg-slate-900 hover:bg-slate-800 text-white font-semibold py-2.5 rounded-xl text-sm transition cursor-pointer"
                 >
                   Continue with Google
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowLoginModal(false)}
-                  className="w-full bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold py-2.5 rounded-xl text-xs transition cursor-pointer"
+                  className="w-full bg-slate-100 hover:bg-slate-200/80 text-slate-700 font-semibold py-2.5 rounded-xl text-xs transition cursor-pointer"
                 >
                   Cancel
                 </button>

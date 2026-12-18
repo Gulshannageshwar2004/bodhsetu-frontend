@@ -1,6 +1,14 @@
 "use client";
 
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo, useEffect, useRef } from "react";
+import {
+  CaretDown,
+  CaretUp,
+  Check,
+  MagnifyingGlass,
+  Stack,
+  X,
+} from "@phosphor-icons/react";
 
 interface BranchOption {
   slug: string;
@@ -119,14 +127,16 @@ const LABEL_MAP: Record<string, string> = Object.fromEntries(
   ])
 );
 
-const ALL_BRANCH_OPTIONS: (BranchOption & { courseName: string; groupId: string })[] =
-  COURSE_GROUPS.flatMap((g) =>
-    g.branches.map((b) => ({
-      ...b,
-      courseName: g.shortName,
-      groupId: g.id,
-    }))
-  );
+const ALL_BRANCH_OPTIONS: (BranchOption & {
+  courseName: string;
+  groupId: string;
+})[] = COURSE_GROUPS.flatMap((g) =>
+  g.branches.map((b) => ({
+    ...b,
+    courseName: g.shortName,
+    groupId: g.id,
+  }))
+);
 
 function normalizeTokens(raw: string): string[] {
   const cleaned = String(raw || "").trim().toLowerCase();
@@ -138,6 +148,7 @@ function normalizeTokens(raw: string): string[] {
     let tok = part.trim();
     if (!tok) continue;
     if (tok === "all-branches" || tok === "all_branches") tok = "all";
+    if (!/^[a-z0-9-]+$/.test(tok)) continue;
     if (!seen.has(tok)) {
       seen.add(tok);
       out.push(tok);
@@ -167,6 +178,7 @@ export default function BranchMultiSelect({
   onChange,
   uppercase = false,
 }: BranchMultiSelectProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
   const tokens = useMemo(() => normalizeTokens(value), [value]);
   const [isOpen, setIsOpen] = useState(false);
   const [activeCourseId, setActiveCourseId] = useState<string>(() =>
@@ -180,6 +192,36 @@ export default function BranchMultiSelect({
       setActiveCourseId(detectInitialCourse(tokens));
     }
   }, [value, isOpen, tokens]);
+
+  // Close panel on outside click or Escape key (without closing parent modal)
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handleClickOutside = (e: MouseEvent) => {
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(e.target as Node)
+      ) {
+        setIsOpen(false);
+        setSearchQuery("");
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setIsOpen(false);
+        setSearchQuery("");
+      }
+    };
+
+    document.addEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleKeyDown, true);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleKeyDown, true);
+    };
+  }, [isOpen]);
 
   const emitTokens = (nextTokens: string[]) => {
     const unique = Array.from(new Set(nextTokens.filter(Boolean)));
@@ -282,72 +324,92 @@ export default function BranchMultiSelect({
   }, [searchQuery]);
 
   const isCseClusterActive =
-    !tokens.includes("all") &&
-    CSE_CLUSTER.every((s) => tokens.includes(s));
+    !tokens.includes("all") && CSE_CLUSTER.every((s) => tokens.includes(s));
+
+  const visibleChips = isOpen ? tokens : tokens.slice(0, 4);
 
   return (
-    <div className="space-y-2">
+    <div ref={containerRef} className="space-y-2">
       <div className="flex items-center justify-between gap-2">
-        <label className="block text-xs font-bold text-slate-400">
-          Course &amp; Branch (Select 1, Multiple, or All)
+        <label className="block text-xs font-semibold text-slate-500">
+          Course &amp; Branch (1, Multiple, or All)
         </label>
         {tokens.length > 0 && (
           <button
             type="button"
             onClick={() => emitTokens([])}
-            className="text-[10px] font-extrabold text-red-400 hover:text-red-300 cursor-pointer"
+            className="text-[11px] font-semibold text-red-500 hover:text-red-400 transition cursor-pointer"
           >
             Clear ({tokens.length})
           </button>
         )}
       </div>
 
-      {/* Compact Dropdown-Style Trigger Box */}
+      {/* Adaptive Trigger Box (Light & Dark Mode Safe) */}
       <div
+        role="button"
+        tabIndex={0}
+        aria-expanded={isOpen}
         onClick={() => setIsOpen((prev) => !prev)}
-        className="w-full min-h-[42px] rounded-xl border border-slate-600/50 bg-slate-500/10 px-3 py-2 flex items-center justify-between gap-2 cursor-pointer hover:border-blue-500/70 transition"
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            setIsOpen((prev) => !prev);
+          }
+        }}
+        className={`w-full min-h-[42px] rounded-xl border px-3 py-2 flex items-center justify-between gap-2 cursor-pointer transition ${
+          isOpen
+            ? "border-blue-500 bg-blue-500/[0.04] ring-2 ring-blue-500/15"
+            : "border-slate-400/35 bg-slate-500/[0.05] hover:border-blue-500/60"
+        }`}
       >
         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
           {tokens.length === 0 ? (
-            <span className="text-xs font-semibold text-slate-400">
+            <span className="text-xs font-medium text-slate-400">
               Select course &amp; branches...
             </span>
           ) : (
             <>
-              {tokens.slice(0, 4).map((tok) => (
+              {visibleChips.map((tok) => (
                 <span
                   key={tok}
                   onClick={(e) => e.stopPropagation()}
-                  className="inline-flex items-center gap-1 bg-[#1A65F1]/20 border border-blue-500/40 text-blue-400 text-[11px] font-extrabold px-2 py-0.5 rounded-lg"
+                  className="inline-flex items-center gap-1 bg-blue-500/15 border border-blue-500/30 text-blue-500 text-[11px] font-semibold px-2 py-0.5 rounded-lg"
                 >
-                  {LABEL_MAP[tok] || tok.toUpperCase()}
+                  <span>{LABEL_MAP[tok] || tok.toUpperCase()}</span>
                   <button
                     type="button"
                     onClick={() => removeToken(tok)}
-                    className="hover:text-red-400 font-bold leading-none cursor-pointer ml-0.5"
-                    aria-label={`Remove ${tok}`}
+                    className="hover:text-red-500 transition cursor-pointer flex items-center justify-center"
+                    aria-label={`Remove ${LABEL_MAP[tok] || tok}`}
                   >
-                    ×
+                    <X size={11} weight="bold" />
                   </button>
                 </span>
               ))}
-              {tokens.length > 4 && (
-                <span className="text-[11px] font-extrabold text-emerald-400 px-1.5">
+              {!isOpen && tokens.length > 4 && (
+                <span className="text-[11px] font-semibold text-emerald-500 px-1 tabular-nums">
                   +{tokens.length - 4} more
                 </span>
               )}
             </>
           )}
         </div>
-        <span className="text-[11px] font-extrabold text-blue-400 shrink-0">
-          {isOpen ? "Done ▲" : "Choose ▾"}
+
+        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-500 shrink-0">
+          <span>{isOpen ? "Done" : "Choose"}</span>
+          {isOpen ? (
+            <CaretUp size={12} weight="bold" />
+          ) : (
+            <CaretDown size={12} weight="bold" />
+          )}
         </span>
       </div>
 
-      {/* Compact Collapsible Selector Panel */}
+      {/* Adaptive Collapsible Selector Panel */}
       {isOpen && (
-        <div className="rounded-2xl border border-slate-600/50 bg-slate-900/50 p-3 space-y-2.5">
-          {/* Course Tabs (Compact Horizontal Pills) */}
+        <div className="rounded-2xl border border-slate-400/35 bg-slate-500/[0.06] p-3 space-y-2.5">
+          {/* Course Tabs */}
           <div className="flex flex-wrap gap-1.5">
             {COURSE_GROUPS.map((group) => {
               const isActive = activeCourseId === group.id;
@@ -360,19 +422,19 @@ export default function BranchMultiSelect({
                     setActiveCourseId(group.id);
                     setSearchQuery("");
                   }}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold border transition cursor-pointer flex items-center gap-1.5 ${
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer inline-flex items-center gap-1.5 ${
                     isActive
-                      ? "bg-[#1A65F1] text-white border-[#1A65F1] shadow-xs"
-                      : "bg-slate-500/10 text-slate-400 border-slate-600/40 hover:border-blue-500/50 hover:text-blue-400"
+                      ? "bg-blue-600 text-white border-blue-600 shadow-sm"
+                      : "bg-slate-500/[0.07] text-slate-500 border-slate-400/30 hover:border-blue-500/50 hover:text-blue-500"
                   }`}
                 >
                   <span>{group.shortName}</span>
                   {count > 0 && (
                     <span
-                      className={`text-[9px] px-1.5 py-0.2 rounded-full tabular-nums ${
+                      className={`text-[9px] font-bold px-1.5 py-0.5 rounded-md leading-none tabular-nums ${
                         isActive
-                          ? "bg-white/25 text-white"
-                          : "bg-blue-500/20 text-blue-400"
+                          ? "bg-white/20 text-white"
+                          : "bg-blue-500/15 text-blue-500"
                       }`}
                     >
                       {count}
@@ -384,17 +446,35 @@ export default function BranchMultiSelect({
           </div>
 
           {/* Quick Search Across All Courses */}
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="🔍 Search branch (e.g. MBA, Nursing, CSE, Pharm)..."
-            className="w-full rounded-lg border border-slate-600/50 px-2.5 py-1.5 text-xs font-semibold outline-none focus:border-blue-500"
-          />
+          <div className="relative">
+            <MagnifyingGlass
+              size={13}
+              weight="bold"
+              className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+            />
+            <input
+              type="text"
+              maxLength={60}
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search branch (e.g. CSE, Nursing, MBA, Pharm)..."
+              className="w-full rounded-lg border border-slate-400/35 bg-transparent pl-8 pr-7 py-1.5 text-xs font-medium placeholder:text-slate-400 outline-none focus:border-blue-500 transition"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                aria-label="Clear branch search"
+                onClick={() => setSearchQuery("")}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                <X size={12} weight="bold" />
+              </button>
+            )}
+          </div>
 
           {/* Search Mode vs Active Course Grid */}
           {searchQuery.trim() ? (
-            <div className="max-h-36 overflow-y-auto grid grid-cols-2 gap-1.5 pr-0.5">
+            <div className="max-h-40 overflow-y-auto grid grid-cols-2 gap-1.5 pr-0.5">
               {searchResults.length > 0 ? (
                 searchResults.map((item) => {
                   const grp = COURSE_GROUPS.find((g) => g.id === item.groupId)!;
@@ -404,21 +484,25 @@ export default function BranchMultiSelect({
                       key={item.slug}
                       type="button"
                       onClick={() => toggleSingleBranch(item.slug, grp)}
-                      className={`px-2.5 py-1.5 rounded-lg text-left text-[11px] font-bold border transition cursor-pointer flex items-center justify-between gap-1 ${
+                      className={`px-2.5 py-1.5 rounded-lg text-left text-[11px] font-semibold border transition cursor-pointer flex items-center justify-between gap-1 ${
                         selected
-                          ? "bg-[#1A65F1] text-white border-[#1A65F1]"
-                          : "bg-slate-500/10 border-slate-600/40 hover:border-blue-500/60"
+                          ? "bg-blue-600 text-white border-blue-600"
+                          : "bg-slate-500/[0.06] border-slate-400/30 hover:border-blue-500/60"
                       }`}
                     >
                       <span className="truncate">{item.label}</span>
-                      <span className="text-[9px] opacity-75 shrink-0">
+                      <span
+                        className={`text-[9px] shrink-0 ${
+                          selected ? "text-blue-100" : "text-slate-400"
+                        }`}
+                      >
                         {item.courseName}
                       </span>
                     </button>
                   );
                 })
               ) : (
-                <p className="col-span-2 text-center text-[11px] text-slate-400 py-3 font-semibold">
+                <p className="col-span-2 text-center text-[11px] text-slate-400 py-3 font-medium">
                   No matching branch found.
                 </p>
               )}
@@ -430,25 +514,27 @@ export default function BranchMultiSelect({
                 <button
                   type="button"
                   onClick={() => toggleGroupAll(activeGroup)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold border transition cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer inline-flex items-center gap-1 ${
                     tokens.includes(activeGroup.allToken)
-                      ? "bg-emerald-600 text-white border-emerald-500"
-                      : "bg-emerald-500/10 text-emerald-400 border-emerald-500/35 hover:bg-emerald-500/20"
+                      ? "bg-emerald-600 text-white border-emerald-600"
+                      : "bg-emerald-500/10 text-emerald-500 border-emerald-500/30 hover:bg-emerald-500/20"
                   }`}
                 >
-                  ✓ {activeGroup.allLabel}
+                  <Check size={12} weight="bold" />
+                  {activeGroup.allLabel}
                 </button>
 
                 {activeGroup.id === "btech" && (
                   <button
                     type="button"
                     onClick={toggleCseCluster}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold border transition cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer inline-flex items-center gap-1 ${
                       isCseClusterActive
-                        ? "bg-indigo-600 text-white border-indigo-500"
-                        : "bg-indigo-500/10 text-indigo-400 border-indigo-500/35 hover:bg-indigo-500/20"
+                        ? "bg-amber-500 text-slate-950 border-amber-500"
+                        : "bg-amber-500/15 text-amber-500 border-amber-500/30 hover:bg-amber-500/25"
                     }`}
                   >
+                    <Stack size={12} weight="duotone" />
                     CSE Cluster (4)
                   </button>
                 )}
@@ -463,13 +549,16 @@ export default function BranchMultiSelect({
                       key={branch.slug}
                       type="button"
                       onClick={() => toggleSingleBranch(branch.slug, activeGroup)}
-                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold border transition cursor-pointer truncate ${
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition cursor-pointer flex items-center justify-between gap-1 truncate ${
                         selected
-                          ? "bg-[#1A65F1] text-white border-[#1A65F1] shadow-xs"
-                          : "bg-slate-500/10 border-slate-600/40 hover:border-blue-500/60"
+                          ? "bg-blue-600 text-white border-blue-600 shadow-sm"
+                          : "bg-slate-500/[0.06] border-slate-400/30 hover:border-blue-500/60"
                       }`}
                     >
-                      {branch.label}
+                      <span className="truncate">{branch.label}</span>
+                      {selected && (
+                        <Check size={11} weight="bold" className="shrink-0" />
+                      )}
                     </button>
                   );
                 })}

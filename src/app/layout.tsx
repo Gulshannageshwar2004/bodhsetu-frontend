@@ -1,19 +1,24 @@
 import React from "react";
 import type { Metadata } from "next";
+import { Plus_Jakarta_Sans } from "next/font/google";
+import { Toaster } from "sonner";
 import "./globals.css";
 import AnalyticsTracker from "../components/AnalyticsTracker";
+
+const jakarta = Plus_Jakarta_Sans({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700", "800"],
+  display: "swap",
+  variable: "--font-jakarta",
+});
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://bodhsetu.in"),
   icons: {
-      icon: [
-        { url: "/icon.png", type: "image/png" },
-      ],
-      shortcut: "/icon.png",
-      apple: "/icon.png",
-    },
-
-  
+    icon: [{ url: "/icon.png", type: "image/png" }],
+    shortcut: "/icon.png",
+    apple: "/icon.png",
+  },
   title: {
     default: "BodhSetu — Free & Premium Engineering Notes, Books & Study Material",
     template: "%s | BodhSetu",
@@ -101,14 +106,27 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en">
-      <body className="bg-gray-50 text-gray-900">
+    <html lang="en" className={jakarta.variable}>
+      <body
+        className={`${jakarta.className} bg-[#F8FAFC] text-slate-900 antialiased selection:bg-blue-100 selection:text-blue-900`}
+      >
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
         />
         <AnalyticsTracker />
         {children}
+        <Toaster
+          position="bottom-right"
+          richColors
+          closeButton
+          toastOptions={{
+            style: {
+              fontFamily: "var(--font-jakarta), sans-serif",
+              borderRadius: "14px",
+            },
+          }}
+        />
       </body>
     </html>
   );

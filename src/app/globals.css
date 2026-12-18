@@ -78,12 +78,12 @@
   height: 7px;
 }
 .bs-admin-dark ::-webkit-scrollbar-track {
-  background: #070b14;
+  background: #223562;
 }
 .bs-admin-dark ::-webkit-scrollbar-thumb {
   background: #1e293b;
   border-radius: 9999px;
 }
 .bs-admin-dark ::-webkit-scrollbar-thumb:hover {
-  background: #334155;
+  background: #3e5f8d;
 }

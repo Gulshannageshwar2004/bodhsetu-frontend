@@ -1,4 +1,4 @@
-const API_BASE = "https://bodhsetu-backend.onrender.com";
+const API_BASE = "https://api.bodhsetu.in";
 const PENDING_KEY = "bodhsetu_pending_action";
 const MAX_AGE_MS = 10 * 60 * 1000; // 10 minutes expiry
 

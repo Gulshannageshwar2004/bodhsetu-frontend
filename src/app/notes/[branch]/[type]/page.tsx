@@ -1,7 +1,33 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
 import { useRouter } from "next/navigation";
+import { toast } from "sonner";
+import {
+  ArrowLeft,
+  ArrowRight,
+  ArrowUpRight,
+  ArrowsClockwise,
+  CheckCircle,
+  Crown,
+  DownloadSimple,
+  Eye,
+  FilePdf,
+  Files,
+  GearSix,
+  House,
+  Image as ImageIcon,
+  LockSimple,
+  MagnifyingGlass,
+  PencilSimple,
+  Plus,
+  Trash,
+  UploadSimple,
+  WarningCircle,
+  WifiHigh,
+  WifiSlash,
+  X,
+} from "@phosphor-icons/react";
 import {
   isStudentLoggedIn,
   savePendingAction,
@@ -52,6 +78,13 @@ const BRANCH_NAME_MAP: Record<string, string> = {
   "mtech-me": "M.Tech Mechanical / Thermal",
   "mtech-ce": "M.Tech Structural / Civil",
   "mtech-ee": "M.Tech Power Systems (EE)",
+
+  // Nursing
+  "bsc-nursing": "B.Sc Nursing",
+  "gnm-nursing": "GNM Nursing",
+  "anm-nursing": "ANM Nursing",
+  "pb-bsc-nursing": "Post Basic B.Sc Nursing",
+  "msc-nursing": "M.Sc Nursing",
 };
 
 const isSafeUrl = (url?: string | null): boolean => {
@@ -63,6 +96,15 @@ const isSafeUrl = (url?: string | null): boolean => {
     (trimmed.startsWith("/") && !trimmed.startsWith("//"))
   );
 };
+
+const isSafeImageSrc = (src?: string | null): boolean => {
+  if (!src) return false;
+  const trimmed = src.trim();
+  return isSafeUrl(trimmed) || trimmed.startsWith("data:image/");
+};
+
+const isPdfFile = (file: File): boolean =>
+  file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
 
 interface UploadProgressState {
   percent: number;
@@ -133,9 +175,7 @@ const uploadFormDataWithProgress = (
     xhr.ontimeout = () => {
       xhrRef.current = null;
       reject(
-        new Error(
-          "Upload timeout ho gaya (slow network). Dobara try karein."
-        )
+        new Error("Upload timeout ho gaya (slow network). Dobara try karein.")
       );
     };
 
@@ -148,33 +188,26 @@ const uploadFormDataWithProgress = (
   });
 };
 
-// YouTube-style Shimmer Skeleton Card Grid
+// Shimmer Skeleton Card Grid
 function NotesSkeletonGrid() {
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
+    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
       {Array.from({ length: 8 }).map((_, idx) => (
         <div
           key={idx}
-          className="bg-white rounded-2xl p-4 shadow-sm border border-gray-100 flex flex-col h-full animate-pulse"
+          className="bg-white rounded-2xl p-3.5 border border-slate-200/80 flex flex-col h-full animate-pulse"
         >
-          {/* Cover Thumbnail Placeholder */}
-          <div className="w-full h-44 bg-gray-200/80 rounded-xl mb-4 relative overflow-hidden">
-            <div className="absolute top-2.5 right-2.5 w-10 h-4 bg-gray-300/80 rounded" />
+          <div className="w-full h-44 bg-slate-200/75 rounded-xl mb-3.5 relative overflow-hidden">
+            <div className="absolute top-2.5 right-2.5 w-10 h-4 bg-slate-300/80 rounded" />
           </div>
-
-          {/* Title Placeholder (2 lines) */}
           <div className="space-y-2 mb-2.5">
-            <div className="h-4 bg-gray-200 rounded-md w-11/12" />
-            <div className="h-3.5 bg-gray-200/80 rounded-md w-2/3" />
+            <div className="h-4 bg-slate-200 rounded-md w-11/12" />
+            <div className="h-3.5 bg-slate-200/75 rounded-md w-2/3" />
           </div>
-
-          {/* File Size & Pages Placeholder */}
-          <div className="h-3 bg-gray-100 rounded-md w-2/5 mb-4" />
-
-          {/* Bottom Action Buttons Placeholder */}
+          <div className="h-3 bg-slate-100 rounded-md w-2/5 mb-4" />
           <div className="mt-auto flex items-center gap-2">
-            <div className="h-8 w-16 bg-gray-200/80 rounded-lg" />
-            <div className="h-8 flex-1 bg-gray-200 rounded-lg" />
+            <div className="h-8 w-16 bg-slate-200/80 rounded-lg" />
+            <div className="h-8 flex-1 bg-slate-200 rounded-lg" />
           </div>
         </div>
       ))}
@@ -234,7 +267,9 @@ export default function NotesPage({
   const [profileLoaded, setProfileLoaded] = useState(false);
 
   const [notes, setNotes] = useState<NoteItem[]>([]);
+  const [searchQuery, setSearchQuery] = useState("");
   const [brokenThumbs, setBrokenThumbs] = useState<Record<number, boolean>>({});
+  const [isMobileView, setIsMobileView] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isSlowNetwork, setIsSlowNetwork] = useState(false);
   const [networkError, setNetworkError] = useState<string | null>(null);
@@ -271,6 +306,32 @@ export default function NotesPage({
   );
   const editXhrRef = useRef<XMLHttpRequest | null>(null);
 
+  // In-App Delete Confirmation Modal states
+  const [deleteTarget, setDeleteTarget] = useState<NoteItem | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+
+  // Detect screen size for PDF preview rendering
+  useEffect(() => {
+    const checkMobile = () => setIsMobileView(window.innerWidth < 768);
+    checkMobile();
+    window.addEventListener("resize", checkMobile);
+    return () => window.removeEventListener("resize", checkMobile);
+  }, []);
+
+  // Escape key closes open modals cleanly
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setLoginPromptTitle(null);
+        if (!isUploading) setShowUploadModal(false);
+        if (!isUpdatingNote) setEditingNote(null);
+        if (!isDeleting) setDeleteTarget(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isUploading, isUpdatingNote, isDeleting]);
+
   // Cleanup active XHR uploads on unmount
   useEffect(() => {
     return () => {
@@ -296,7 +357,8 @@ export default function NotesPage({
 
     const loadUserProfile = (emailToLoad: string) => {
       fetch(
-        `${API_BASE}/api/user/profile/?email=${encodeURIComponent(emailToLoad)}`
+        `${API_BASE}/api/user/profile/?email=${encodeURIComponent(emailToLoad)}`,
+        { cache: "no-store" }
       )
         .then((res) => (res.ok ? res.json() : null))
         .then((data) => {
@@ -324,6 +386,7 @@ export default function NotesPage({
       setAuthToken(savedToken);
       fetch(`${API_BASE}/api/auth/me`, {
         headers: { Authorization: `Bearer ${savedToken}` },
+        cache: "no-store",
       })
         .then((res) => (res.ok ? res.json() : null))
         .then((authData) => {
@@ -372,7 +435,7 @@ export default function NotesPage({
     setNetworkError(null);
     setIsSlowNetwork(false);
 
-    // Show slow network hint after 4.5s while keeping YouTube-style skeleton UI
+    // Show slow network hint after 4.5s while keeping skeleton UI
     const slowTimer = setTimeout(() => {
       if (!cancelled) setIsSlowNetwork(true);
     }, 4500);
@@ -388,7 +451,7 @@ export default function NotesPage({
           `${API_BASE}/api/branch-notes/${encodeURIComponent(
             branchSlug
           )}/${encodeURIComponent(noteType)}`,
-          { signal: controller.signal }
+          { signal: controller.signal, cache: "no-store" }
         );
         if (!response.ok) {
           throw new Error(`Server error (${response.status})`);
@@ -437,12 +500,21 @@ export default function NotesPage({
     };
   }, [branchSlug, noteType, isValidBranch, isValidType, retryTrigger]);
 
+  const visibleNotes = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return notes;
+    return notes.filter((n) =>
+      String(n.title || "").toLowerCase().includes(q)
+    );
+  }, [notes, searchQuery]);
+
   const handleCancelUpload = () => {
     if (uploadXhrRef.current) {
       uploadXhrRef.current.abort();
     }
     setIsUploading(false);
     setUploadProgress(null);
+    toast.info("Upload cancelled.");
   };
 
   const handleCancelEditUpload = () => {
@@ -451,19 +523,36 @@ export default function NotesPage({
     }
     setIsUpdatingNote(false);
     setEditProgress(null);
+    toast.info("Update cancelled.");
   };
 
   const handleAdminNoteUpload = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!isAdmin) return alert("Unauthorized action.");
-    if (!isValidBranch || !isValidType) return alert("Invalid branch or type.");
-    if (!uploadFile) return alert("Please select a PDF file");
+    if (!isAdmin) {
+      toast.error("Unauthorized action.");
+      return;
+    }
+    if (!isValidBranch || !isValidType) {
+      toast.error("Invalid branch or type.");
+      return;
+    }
+    if (!uploadFile) {
+      toast.warning("Please select a PDF file.");
+      return;
+    }
+    if (!isPdfFile(uploadFile)) {
+      toast.warning("Sirf valid PDF file upload karein.");
+      return;
+    }
+    if (thumbnailFile && !thumbnailFile.type.startsWith("image/")) {
+      toast.warning("Cover image valid photo (JPG/PNG/WebP) honi chahiye.");
+      return;
+    }
 
     const token = authToken || localStorage.getItem("bodhsetu_auth_token");
     if (!token) {
-      return alert(
-        "Session expired. Please Logout and Login again from Dashboard."
-      );
+      toast.error("Session expired. Please login again from Dashboard.");
+      return;
     }
 
     setIsUploading(true);
@@ -522,15 +611,15 @@ export default function NotesPage({
         setUploadFile(null);
         setThumbnailFile(null);
         setUploadProgress(null);
-        alert("Uploaded Successfully! ✅");
+        toast.success("Note uploaded successfully.");
       } else {
-        alert(data.error || data.detail || "Upload failed");
+        toast.error(data.error || data.detail || "Upload failed.");
       }
     } catch (err: any) {
       if (err?.message !== "UPLOAD_ABORTED") {
-        alert(
+        toast.error(
           err?.message ||
-            "Error connecting to server. Render backend wake-up ho raha hoga, 10 sec baad dobara try karo."
+            "Server se connect nahi ho paya. Thodi der baad dobara try karein."
         );
       }
     } finally {
@@ -561,19 +650,26 @@ export default function NotesPage({
 
     const token = authToken || localStorage.getItem("bodhsetu_auth_token");
     if (!token) {
-      return alert(
-        "Session expired. Please Logout and Login again from Dashboard."
-      );
+      toast.error("Session expired. Please login again from Dashboard.");
+      return;
     }
 
     const trimmedThumbUrl = editThumbUrl.trim();
     if (trimmedThumbUrl && !isSafeUrl(trimmedThumbUrl)) {
-      return alert("Invalid cover image URL. Please use a valid https:// URL.");
+      toast.warning("Invalid cover image URL. Please use a valid https:// URL.");
+      return;
+    }
+    if (editThumbFile && !editThumbFile.type.startsWith("image/")) {
+      toast.warning("Cover image valid photo honi chahiye.");
+      return;
+    }
+    if (editPdfFile && !isPdfFile(editPdfFile)) {
+      toast.warning("Sirf valid PDF file upload karein.");
+      return;
     }
 
     setIsUpdatingNote(true);
-    const totalBytes =
-      (editPdfFile?.size || 0) + (editThumbFile?.size || 0);
+    const totalBytes = (editPdfFile?.size || 0) + (editThumbFile?.size || 0);
     setEditProgress({
       percent: 0,
       loadedMB: "0.00",
@@ -625,15 +721,15 @@ export default function NotesPage({
         setEditThumbFile(null);
         setEditPdfFile(null);
         setEditProgress(null);
-        alert("Note Updated Successfully! ✅");
+        toast.success("Note updated successfully.");
       } else {
-        alert(data.error || data.detail || "Update failed");
+        toast.error(data.error || data.detail || "Update failed.");
       }
     } catch (err: any) {
       if (err?.message !== "UPLOAD_ABORTED") {
-        alert(
+        toast.error(
           err?.message ||
-            "Error connecting to server. Render backend wake-up ho raha hoga, 10 sec baad dobara try karo."
+            "Server se connect nahi ho paya. Thodi der baad dobara try karein."
         );
       }
     } finally {
@@ -642,37 +738,39 @@ export default function NotesPage({
     }
   };
 
-  const handleDelete = async (id: number) => {
-    if (!isAdmin) return;
-    if (confirm("Are you sure you want to delete this PDF?")) {
-      const token = authToken || localStorage.getItem("bodhsetu_auth_token");
-      if (!token) {
-        return alert(
-          "Session expired. Please Logout and Login again from Dashboard."
-        );
-      }
+  const confirmDeleteNote = async () => {
+    if (!isAdmin || !deleteTarget) return;
 
-      try {
-        const response = await fetch(
-          `${API_BASE}/api/branch-notes/${id}?admin_email=${encodeURIComponent(
-            userEmail || ""
-          )}`,
-          {
-            method: "DELETE",
-            headers: { Authorization: `Bearer ${token}` },
-          }
-        );
-        const data = await response.json();
+    const token = authToken || localStorage.getItem("bodhsetu_auth_token");
+    if (!token) {
+      toast.error("Session expired. Please login again from Dashboard.");
+      return;
+    }
 
-        if (response.ok && !data.error) {
-          setNotes((prev) => prev.filter((note) => note.id !== id));
-          alert("Admin: Note deleted successfully!");
-        } else {
-          alert(data.error || data.detail || "Delete failed");
+    setIsDeleting(true);
+    try {
+      const response = await fetch(
+        `${API_BASE}/api/branch-notes/${deleteTarget.id}?admin_email=${encodeURIComponent(
+          userEmail || ""
+        )}`,
+        {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${token}` },
         }
-      } catch {
-        alert("Failed to delete note.");
+      );
+      const data = await response.json().catch(() => ({}));
+
+      if (response.ok && !data.error) {
+        setNotes((prev) => prev.filter((note) => note.id !== deleteTarget.id));
+        setDeleteTarget(null);
+        toast.success("Note deleted permanently.");
+      } else {
+        toast.error(data.error || data.detail || "Delete failed.");
       }
+    } catch {
+      toast.error("Failed to delete note.");
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -753,11 +851,12 @@ export default function NotesPage({
 
     if (action === "download") {
       window.location.assign(targetUrl);
+      toast.success("Download started.");
       return;
     }
 
     const win = window.open(targetUrl, "_blank", "noopener,noreferrer");
-    if (!win) {
+    if (!win && isSafeUrl(targetUrl)) {
       setResumeBanner({ title: note.title, url: targetUrl });
     }
   };
@@ -857,22 +956,25 @@ export default function NotesPage({
 
   if (!isValidBranch || !isValidType) {
     return (
-      <div className="min-h-screen bg-[#F4F7FE] flex flex-col items-center justify-center p-6 text-center">
-        <div className="bg-white p-8 rounded-3xl shadow-sm border border-gray-100 max-w-md w-full">
-          <div className="text-4xl mb-3">⚠️</div>
-          <h1 className="text-xl font-extrabold text-gray-900 mb-2">
+      <div className="min-h-screen bg-[#F8FAFC] flex flex-col items-center justify-center p-6 text-center">
+        <div className="bg-white p-8 rounded-2xl border border-slate-200/80 shadow-sm max-w-md w-full">
+          <div className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200/70 text-amber-600 flex items-center justify-center mx-auto mb-3.5">
+            <WarningCircle size={24} weight="duotone" />
+          </div>
+          <h1 className="text-lg font-bold text-slate-950 mb-1.5">
             Invalid Notes Category
           </h1>
-          <p className="text-sm text-gray-500 mb-5">
+          <p className="text-xs sm:text-sm text-slate-500 mb-5 leading-relaxed">
             Ye notes page exist nahi karta. Dashboard par wapas jaakar apni
             branch chunein.
           </p>
           <button
             type="button"
             onClick={() => router.push("/")}
-            className="bg-purple-600 text-white px-5 py-2.5 rounded-xl text-sm font-bold hover:bg-purple-700 transition cursor-pointer"
+            className="inline-flex items-center gap-1.5 bg-slate-900 text-white px-5 py-2.5 rounded-xl text-xs font-semibold hover:bg-slate-800 transition cursor-pointer"
           >
-            ← Back to Dashboard
+            <ArrowLeft size={14} weight="bold" />
+            Back to Dashboard
           </button>
         </div>
       </div>
@@ -880,80 +982,125 @@ export default function NotesPage({
   }
 
   return (
-    <div className="min-h-screen bg-[#F4F7FE] p-4 md:p-8">
+    <div className="min-h-screen bg-[#F8FAFC] p-3.5 sm:p-5 md:p-8 pb-20 text-slate-900">
       <div className="max-w-6xl mx-auto">
         {/* Header Section */}
-        <div className="flex flex-row justify-between items-center bg-white p-4 md:p-5 rounded-2xl shadow-sm border border-gray-100 mb-6 gap-2">
-          <div className="flex items-center gap-3">
+        <header className="flex flex-col sm:flex-row sm:items-center justify-between bg-white px-4 py-3.5 md:px-5 md:py-4 rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] mb-5 gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <button
+              type="button"
+              aria-label="Go back"
               onClick={() => router.back()}
-              className="w-8 h-8 bg-gray-100 rounded-full flex items-center justify-center font-bold text-gray-600 shrink-0 hover:bg-purple-100 hover:text-purple-700 transition cursor-pointer"
+              className="w-9 h-9 bg-slate-100 rounded-xl flex items-center justify-center text-slate-700 shrink-0 hover:bg-slate-200/80 hover:text-slate-950 transition cursor-pointer"
             >
-              ←
+              <ArrowLeft size={17} weight="bold" />
             </button>
-            <div>
+
+            <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="text-xl md:text-2xl font-extrabold text-gray-900 leading-none">
+                <h1 className="text-base sm:text-lg md:text-xl font-bold tracking-tight text-slate-950 leading-none truncate">
                   {branchName} Notes
                 </h1>
                 <span
-                  className={`text-[10px] px-2 py-0.5 rounded-md font-bold shrink-0 ${
+                  className={`inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-md font-semibold shrink-0 border ${
                     isPremium
-                      ? "bg-indigo-100 text-indigo-700"
-                      : "bg-green-100 text-green-700"
+                      ? "bg-amber-50 text-amber-800 border-amber-200/80"
+                      : "bg-emerald-50 text-emerald-700 border-emerald-200/70"
                   }`}
                 >
-                  {isPremium ? "Premium" : "Free"}
+                  {isPremium && <Crown size={11} weight="fill" className="text-amber-500" />}
+                  {isPremium ? "Premium HD" : "Free"}
                 </span>
+                {!isLoading && (
+                  <span className="text-[11px] font-semibold bg-slate-100 text-slate-600 px-2 py-0.5 rounded-md tabular-nums">
+                    {visibleNotes.length} {visibleNotes.length === 1 ? "PDF" : "PDFs"}
+                  </span>
+                )}
               </div>
-              <p className="text-gray-500 text-xs mt-1 hidden sm:block">
+              <p className="text-slate-500 text-xs mt-1 hidden sm:block">
                 {isPremium
-                  ? "HD full detailed Full Chapter pages exam-ready study material (₹19/PDF)"
-                  : "Quick revision & short summary notes (Free)"}
+                  ? "Complete chapter-wise HD handwritten notes built for semester exams (₹19/PDF)"
+                  : "Quick revision & short summary notes for fast exam prep"}
               </p>
             </div>
           </div>
 
-          {isAdmin && (
+          <div className="flex items-center gap-2 shrink-0">
+            {notes.length > 0 && (
+              <div className="relative flex-1 sm:w-52">
+                <MagnifyingGlass
+                  size={14}
+                  weight="bold"
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search subject..."
+                  className="w-full bg-slate-50/80 border border-slate-200 rounded-xl pl-8 pr-3 py-2 text-xs font-medium outline-none focus:border-blue-600 focus:bg-white transition"
+                />
+              </div>
+            )}
+
             <button
-              onClick={() => setShowUploadModal(true)}
-              className="bg-purple-600 text-white px-4 py-2.5 rounded-xl text-sm font-bold shadow-sm flex items-center gap-2 shrink-0 hover:bg-purple-700 transition cursor-pointer"
+              type="button"
+              onClick={() => router.push("/")}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 hover:text-slate-950 bg-white hover:bg-slate-50 px-3 py-2 rounded-xl border border-slate-200 transition cursor-pointer shrink-0"
             >
-              <span className="text-lg leading-none">+</span> Upload
+              <House size={15} weight="duotone" className="text-blue-600" />
+              <span className="hidden md:inline">Dashboard</span>
             </button>
-          )}
-        </div>
+
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setShowUploadModal(true)}
+                className="bg-blue-600 text-white px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 hover:bg-blue-700 transition cursor-pointer"
+              >
+                <Plus size={14} weight="bold" />
+                Upload
+              </button>
+            )}
+          </div>
+        </header>
 
         {/* Free Section → Premium Upgrade Banner */}
         {!isPremium && (
-          <div className="mb-6 bg-gradient-to-r from-indigo-600 to-purple-700 text-white rounded-2xl p-4 md:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-sm">
-            <div>
-              <h2 className="font-extrabold text-sm md:text-base">
-                👑 Need HD Full Detailed Pro Pages Handwritten Notes?
-              </h2>
-              <p className="text-xs text-indigo-100 mt-0.5">
-                Free section mein short/revision notes hain. Complete
-                chapter-wise HD detailed PDFs (₹19/PDF) Premium section mein
-                milengi.
-              </p>
+          <div className="mb-5 bg-slate-900 text-white rounded-2xl p-4 md:p-5 border border-slate-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3.5 shadow-sm">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-400/30 text-amber-400 flex items-center justify-center shrink-0 mt-0.5">
+                <Crown size={20} weight="duotone" />
+              </div>
+              <div>
+                <h2 className="font-bold text-sm md:text-base tracking-tight">
+                  Looking for complete unit-wise HD handwritten notes?
+                </h2>
+                <p className="text-xs text-slate-300 mt-0.5 leading-relaxed">
+                  This section has short revision summaries. Full chapter-wise HD
+                  PDFs (₹19/PDF) are available in the Premium section.
+                </p>
+              </div>
             </div>
             <button
+              type="button"
               onClick={() => router.push(`/notes/${branchSlug}/premium`)}
-              className="bg-white text-indigo-700 font-extrabold text-xs px-4 py-2.5 rounded-xl hover:bg-indigo-50 transition shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 bg-white text-slate-950 font-semibold text-xs px-4 py-2.5 rounded-xl hover:bg-slate-100 transition shrink-0 cursor-pointer"
             >
-              View Premium Notes →
+              View Premium Notes
+              <ArrowRight size={13} weight="bold" />
             </button>
           </div>
         )}
 
-        {/* Loading OR Network Issue State (YouTube-Style Skeleton Cards) */}
+        {/* Loading OR Network Issue State (Shimmer Skeleton Cards) */}
         {isLoading ? (
           <div className="space-y-4">
             {isSlowNetwork && (
-              <div className="bg-amber-50 border border-amber-200 text-amber-800 px-4 py-2.5 rounded-xl text-xs font-bold flex items-center justify-between gap-3">
+              <div className="bg-amber-50 border border-amber-200/80 text-amber-900 px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2">
+                <WifiHigh size={16} weight="duotone" className="text-amber-600 shrink-0" />
                 <span>
-                  📶 Slow network ya server wake-up ho raha hai — notes load ho
-                  rahe hain...
+                  Slow network ya server wake-up ho raha hai — notes load ho rahe hain...
                 </span>
               </div>
             )}
@@ -961,24 +1108,23 @@ export default function NotesPage({
           </div>
         ) : networkError ? (
           <div className="space-y-4">
-            <div className="bg-white border border-amber-200 rounded-2xl p-4 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+            <div className="bg-white border border-amber-200/80 rounded-2xl p-4 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
               <div className="flex items-center gap-3">
-                <span className="text-2xl">📡</span>
+                <div className="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200/70 text-amber-600 flex items-center justify-center shrink-0">
+                  <WifiSlash size={20} weight="duotone" />
+                </div>
                 <div>
-                  <p className="text-sm font-extrabold text-gray-900">
-                    Network Issue
-                  </p>
-                  <p className="text-xs text-gray-500 font-medium">
-                    {networkError}
-                  </p>
+                  <p className="text-sm font-bold text-slate-900">Network Issue</p>
+                  <p className="text-xs text-slate-500 font-medium">{networkError}</p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setRetryTrigger((prev) => prev + 1)}
-                className="bg-purple-600 hover:bg-purple-700 text-white text-xs font-extrabold px-4 py-2 rounded-xl shadow-sm transition cursor-pointer shrink-0"
+                className="inline-flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold px-4 py-2 rounded-xl transition cursor-pointer shrink-0"
               >
-                🔄 Retry Now
+                <ArrowsClockwise size={14} weight="bold" />
+                Retry Now
               </button>
             </div>
             <NotesSkeletonGrid />
@@ -986,8 +1132,8 @@ export default function NotesPage({
         ) : (
           <>
             {/* Notes Grid */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
-              {notes.map((note) => {
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+              {visibleNotes.map((note) => {
                 const unlocked = isNoteUnlocked(note);
                 const notePrice =
                   note.price && note.price > 0 ? note.price : 19;
@@ -998,21 +1144,21 @@ export default function NotesPage({
                 const freePreviewUrl = isSafeUrl(rawPreviewUrl)
                   ? rawPreviewUrl
                   : `${API_BASE}/api/branch-notes/download/${note.id}`;
-                const safeThumbUrl = isSafeUrl(note.thumbnail_path)
+                const safeThumbUrl = isSafeImageSrc(note.thumbnail_path)
                   ? (note.thumbnail_path as string)
                   : null;
                 const showThumbnail =
                   Boolean(safeThumbUrl) && !brokenThumbs[note.id];
 
                 return (
-                  <div
+                  <article
                     key={note.id}
-                    className="group bg-white rounded-2xl p-4 shadow-sm border border-gray-200 flex flex-col h-full hover:shadow-md transition"
+                    className="group bg-white rounded-2xl p-3.5 border border-slate-200/85 hover:border-blue-300 hover:shadow-md flex flex-col h-full transition-all"
                   >
-                    {/* Cover Thumbnail / Free PDF Preview / Premium Card */}
+                    {/* Cover Thumbnail / Free PDF Preview / Structured Cover Card */}
                     <div
                       onClick={() => handleNoteAction(note, "open")}
-                      className="w-full h-44 bg-gray-50 rounded-xl mb-4 overflow-hidden relative border border-gray-100 cursor-pointer"
+                      className="w-full h-44 bg-slate-50 rounded-xl mb-3.5 overflow-hidden relative border border-slate-200/70 cursor-pointer"
                     >
                       {isAdmin && (
                         <button
@@ -1022,9 +1168,9 @@ export default function NotesPage({
                             e.stopPropagation();
                             openEditNoteModal(note);
                           }}
-                          className="absolute top-2 left-2 z-30 w-7 h-7 bg-white/95 hover:bg-purple-600 hover:text-white text-purple-700 rounded-full flex items-center justify-center text-xs shadow-md transition-colors cursor-pointer"
+                          className="absolute top-2 left-2 z-30 w-7 h-7 bg-white/95 hover:bg-slate-900 hover:text-white text-slate-700 border border-slate-200/80 rounded-lg flex items-center justify-center shadow-sm transition cursor-pointer"
                         >
-                          ✏️
+                          <PencilSimple size={13} weight="bold" />
                         </button>
                       )}
 
@@ -1042,58 +1188,70 @@ export default function NotesPage({
                             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                           />
                           {!unlocked && (
-                            <div className="absolute inset-0 bg-black/35 flex items-center justify-center">
-                              <span className="bg-white/90 text-indigo-900 text-xs font-extrabold px-3 py-1 rounded-full shadow">
-                                🔒 Locked
+                            <div className="absolute inset-0 bg-slate-950/45 backdrop-blur-[1px] flex items-center justify-center">
+                              <span className="inline-flex items-center gap-1.5 bg-white/95 text-slate-900 text-[11px] font-bold px-3 py-1 rounded-lg shadow-sm">
+                                <LockSimple size={13} weight="duotone" className="text-amber-600" />
+                                Locked
                               </span>
                             </div>
                           )}
                           <div
-                            className={`absolute top-2 right-2 text-white text-[10px] font-extrabold px-2 py-0.5 rounded shadow-sm z-20 ${
+                            className={`absolute top-2 right-2 text-white text-[10px] font-bold px-2 py-0.5 rounded-md shadow-sm z-20 tabular-nums ${
                               isPremium && !unlocked
-                                ? "bg-indigo-600"
-                                : "bg-red-500"
+                                ? "bg-slate-900/90"
+                                : "bg-blue-600"
                             }`}
                           >
                             {isPremium && !unlocked ? `₹${notePrice}` : "PDF"}
                           </div>
                         </>
-                      ) : !isPremium && freePreviewUrl ? (
+                      ) : !isPremium && !isMobileView && freePreviewUrl ? (
                         <>
-                          <div className="absolute inset-0 z-10"></div>
+                          <div className="absolute inset-0 z-10 bg-transparent group-hover:bg-slate-900/5 transition-colors" />
                           <iframe
                             src={`${freePreviewUrl}#toolbar=0&navpanes=0&scrollbar=0&view=FitH`}
-                            className="w-full h-[600px] pointer-events-none -mt-12"
+                            loading="lazy"
+                            className="w-full h-[600px] pointer-events-none -mt-12 bg-white"
                             title={note.title}
                           />
-                          <div className="absolute top-2 right-2 bg-red-500 text-white text-[10px] font-extrabold px-2 py-0.5 rounded shadow-sm z-20">
+                          <div className="absolute top-2 right-2 bg-slate-900/85 text-white text-[10px] font-bold px-2 py-0.5 rounded-md z-20">
                             PDF
                           </div>
                         </>
                       ) : (
-                        <div className="w-full h-full bg-gradient-to-br from-indigo-50 to-purple-100 flex flex-col items-center justify-center p-4 text-center">
-                          <span className="text-3xl mb-1.5">
-                            {unlocked ? "📄" : "🔒"}
-                          </span>
-                          <span className="text-xs font-extrabold text-indigo-900">
+                        <div className="w-full h-full bg-gradient-to-b from-slate-50 to-slate-100/80 flex flex-col items-center justify-center p-4 text-center">
+                          <div
+                            className={`w-11 h-11 rounded-xl border flex items-center justify-center mb-2.5 ${
+                              unlocked
+                                ? "bg-blue-50 border-blue-100 text-blue-600"
+                                : "bg-amber-50 border-amber-200/80 text-amber-600"
+                            }`}
+                          >
+                            {unlocked ? (
+                              <FilePdf size={22} weight="duotone" />
+                            ) : (
+                              <LockSimple size={22} weight="duotone" />
+                            )}
+                          </div>
+                          <span className="text-xs font-bold text-slate-900">
                             {isPremium
                               ? "HD Full Detailed Notes"
                               : "Handwritten Study Notes"}
                           </span>
                           {note.pages && note.pages > 0 ? (
-                            <span className="text-[11px] font-bold text-indigo-600 mt-1">
+                            <span className="text-[11px] font-semibold text-slate-500 mt-1 tabular-nums">
                               {note.pages} Pages PDF
                             </span>
                           ) : (
-                            <span className="text-[11px] font-bold text-indigo-600 mt-1">
+                            <span className="text-[11px] font-semibold text-blue-600 mt-1">
                               {unlocked
-                                ? "Click to Open PDF"
-                                : `Click to Unlock for ₹${notePrice}`}
+                                ? "Click to open PDF"
+                                : `Unlock for ₹${notePrice}`}
                             </span>
                           )}
                           <div
-                            className={`absolute top-2 right-2 text-white text-[10px] font-extrabold px-2 py-0.5 rounded shadow-sm ${
-                              unlocked ? "bg-red-500" : "bg-indigo-600"
+                            className={`absolute top-2 right-2 text-white text-[10px] font-bold px-2 py-0.5 rounded-md tabular-nums ${
+                              unlocked ? "bg-slate-900/85" : "bg-amber-600"
                             }`}
                           >
                             {unlocked ? "PDF" : `₹${notePrice}`}
@@ -1102,13 +1260,16 @@ export default function NotesPage({
                       )}
                     </div>
 
-                    <h3 className="text-sm font-bold text-gray-800 mb-1 line-clamp-2 leading-tight">
+                    <h3
+                      title={note.title}
+                      className="text-sm font-bold text-slate-900 mb-1 line-clamp-2 leading-snug"
+                    >
                       {note.title}
                     </h3>
-                    <p className="text-xs text-gray-400 mb-3">
+                    <p className="text-[11px] font-medium text-slate-500 mb-3.5 tabular-nums">
                       {note.file_size || "PDF"}
                       {note.pages && note.pages > 0
-                        ? ` • ${note.pages} Pages`
+                        ? ` · ${note.pages} Pages`
                         : ""}
                     </p>
 
@@ -1117,43 +1278,27 @@ export default function NotesPage({
                         <button
                           type="button"
                           onClick={() => handleNoteAction(note, "open")}
-                          className="w-full h-9 flex justify-between items-center bg-gradient-to-r from-indigo-600 to-purple-600 text-white px-3.5 rounded-xl text-xs font-bold hover:from-indigo-700 hover:to-purple-700 transition shadow-sm cursor-pointer active:scale-95"
+                          className="w-full h-9 flex justify-between items-center bg-slate-900 hover:bg-slate-800 text-white px-3.5 rounded-xl text-xs font-semibold transition cursor-pointer active:scale-[0.99]"
                         >
                           <span className="inline-flex items-center gap-1.5">
-                            🔒 Unlock Full PDF
+                            <LockSimple size={14} weight="bold" className="text-amber-400" />
+                            Unlock Full PDF
                           </span>
-                          <span className="bg-white/20 px-2 py-0.5 rounded text-[11px] font-extrabold">
+                          <span className="bg-amber-500/20 text-amber-300 border border-amber-400/30 px-2 py-0.5 rounded-md text-[11px] font-bold tabular-nums">
                             ₹{notePrice}
                           </span>
                         </button>
                       ) : (
-                        <div className="flex items-center gap-1.5 w-full">
+                        <div className="grid grid-cols-2 gap-1.5 w-full">
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
                               handleNoteAction(note, "open");
                             }}
-                            className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap transition active:scale-95 cursor-pointer"
+                            className="h-9 px-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition active:scale-[0.98] cursor-pointer"
                           >
-                            <svg
-                              className="w-3.5 h-3.5 shrink-0 text-indigo-600"
-                              fill="none"
-                              viewBox="0 0 24 24"
-                              stroke="currentColor"
-                              strokeWidth={2.2}
-                            >
-                              <path
-                                strokeLinecap="round"
-                                strokeLinejoin="round"
-                                d="M2.036 12.322a1.012 1.012 0 010-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178z"
-                              />
-                              <path
-                                strokeLinecap="round"
-                                strokeLinejoin="round"
-                                d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
-                              />
-                            </svg>
+                            <Eye size={14} weight="bold" className="text-blue-600 shrink-0" />
                             Open
                           </button>
                           <button
@@ -1162,65 +1307,61 @@ export default function NotesPage({
                               e.stopPropagation();
                               handleNoteAction(note, "download");
                             }}
-                            className={`flex-1 h-8 px-2.5 rounded-lg text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap shadow-sm transition active:scale-95 cursor-pointer ${
+                            className={`h-9 px-2.5 rounded-xl text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition active:scale-[0.98] cursor-pointer ${
                               isPremium
-                                ? "bg-gradient-to-r from-emerald-600 to-green-600 hover:from-emerald-700 hover:to-green-700"
-                                : "bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700"
+                                ? "bg-emerald-600 hover:bg-emerald-700"
+                                : "bg-blue-600 hover:bg-blue-700"
                             }`}
                           >
-                            <svg
-                              className="w-3.5 h-3.5 shrink-0"
-                              fill="none"
-                              viewBox="0 0 24 24"
-                              stroke="currentColor"
-                              strokeWidth={2.3}
-                            >
-                              <path
-                                strokeLinecap="round"
-                                strokeLinejoin="round"
-                                d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3"
-                              />
-                            </svg>
-                            Download
+                            <DownloadSimple size={14} weight="bold" className="shrink-0" />
+                            Save
                           </button>
                         </div>
                       )}
 
                       {isAdmin && (
-                        <div className="flex gap-1.5 pt-0.5">
+                        <div className="grid grid-cols-2 gap-1.5 pt-0.5">
                           <button
                             type="button"
                             onClick={() => openEditNoteModal(note)}
-                            className="flex-1 text-purple-600 hover:text-white hover:bg-purple-600 text-[10px] font-bold py-2 border border-purple-200 rounded-lg transition cursor-pointer flex items-center justify-center gap-1"
+                            className="text-slate-700 hover:bg-slate-100 text-[11px] font-semibold py-1.5 border border-slate-200 rounded-lg transition cursor-pointer inline-flex items-center justify-center gap-1"
                           >
-                            ✏️ Edit
+                            <PencilSimple size={12} weight="bold" />
+                            Edit
                           </button>
                           <button
                             type="button"
-                            onClick={() => handleDelete(note.id)}
-                            className="flex-1 text-red-500 hover:text-white hover:bg-red-500 text-[10px] font-bold py-2 border border-red-100 rounded-lg transition cursor-pointer flex items-center justify-center gap-1"
+                            onClick={() => setDeleteTarget(note)}
+                            className="text-red-600 hover:text-white hover:bg-red-600 text-[11px] font-semibold py-1.5 border border-red-200 rounded-lg transition cursor-pointer inline-flex items-center justify-center gap-1"
                           >
-                            🗑️ Delete
+                            <Trash size={12} weight="bold" />
+                            Delete
                           </button>
                         </div>
                       )}
                     </div>
-                  </div>
+                  </article>
                 );
               })}
             </div>
 
             {/* Empty State */}
-            {notes.length === 0 && (
-              <div className="text-center py-16 bg-white rounded-2xl border border-dashed border-gray-300">
-                <span className="text-5xl block mb-3 opacity-50">📭</span>
-                <h3 className="text-lg font-bold text-gray-700">
-                  No PDFs uploaded yet.
+            {visibleNotes.length === 0 && (
+              <div className="text-center py-16 bg-white rounded-2xl border border-dashed border-slate-200">
+                <div className="w-12 h-12 rounded-xl bg-slate-50 border border-slate-200 text-slate-400 flex items-center justify-center mx-auto mb-3">
+                  <Files size={24} weight="duotone" />
+                </div>
+                <h3 className="text-base font-bold text-slate-800">
+                  {searchQuery.trim()
+                    ? `No notes matched "${searchQuery.trim()}"`
+                    : "No PDFs uploaded yet"}
                 </h3>
-                <p className="text-sm text-gray-400 mt-1">
-                  {isAdmin
-                    ? "Click the upload button to add material."
-                    : "Study material will be added soon."}
+                <p className="text-xs text-slate-500 mt-1">
+                  {searchQuery.trim()
+                    ? "Try clearing the search query to see all notes."
+                    : isAdmin
+                    ? "Use the Upload button above to add material."
+                    : "Study material for this branch will be added soon."}
                 </p>
               </div>
             )}
@@ -1230,47 +1371,49 @@ export default function NotesPage({
         {/* LOGIN REQUIRED MODAL */}
         {loginPromptTitle && (
           <div
-            className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+            className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
             onClick={() => setLoginPromptTitle(null)}
           >
             <div
-              className="bg-white p-6 rounded-3xl shadow-2xl max-w-sm w-full text-center relative"
+              className="bg-white p-6 rounded-2xl border border-slate-200 shadow-2xl max-w-sm w-full text-center relative"
               onClick={(e) => e.stopPropagation()}
             >
               <button
                 type="button"
+                aria-label="Close modal"
                 onClick={() => setLoginPromptTitle(null)}
-                className="absolute top-4 right-4 text-gray-400 font-bold hover:text-gray-800 text-lg cursor-pointer"
+                className="absolute top-4 right-4 w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center transition cursor-pointer"
               >
-                ✕
+                <X size={16} weight="bold" />
               </button>
-              <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center text-2xl mx-auto mb-3">
-                🔐
+              <div className="w-12 h-12 rounded-2xl bg-blue-50 border border-blue-100 text-blue-600 flex items-center justify-center mx-auto mb-3">
+                <LockSimple size={24} weight="duotone" />
               </div>
-              <h2 className="text-lg font-extrabold text-gray-900 mb-1">
-                Login Required
+              <h2 className="text-base font-bold text-slate-950 mb-1">
+                Sign in required
               </h2>
-              <p className="text-xs text-gray-500 font-medium mb-4 leading-relaxed">
-                <span className="font-bold text-gray-800">
+              <p className="text-xs text-slate-500 font-medium mb-5 leading-relaxed">
+                <span className="font-semibold text-slate-800">
                   {loginPromptTitle}
                 </span>{" "}
                 access karne ke liye pehle login karein. Login hote hi ye
                 automatically continue ho jayega.
               </p>
-              <div className="flex gap-2">
+              <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
                   onClick={() => setLoginPromptTitle(null)}
-                  className="flex-1 py-2.5 rounded-xl bg-gray-100 text-gray-700 text-xs font-bold hover:bg-gray-200 transition cursor-pointer"
+                  className="py-2.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-semibold hover:bg-slate-200/80 transition cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
                   onClick={() => router.push("/?login=1")}
-                  className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 text-white text-xs font-extrabold hover:from-indigo-700 hover:to-blue-700 transition shadow-sm cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition cursor-pointer"
                 >
-                  Login Now →
+                  Sign in
+                  <ArrowRight size={13} weight="bold" />
                 </button>
               </div>
             </div>
@@ -1279,49 +1422,63 @@ export default function NotesPage({
 
         {/* POPUP-BLOCKED FALLBACK BANNER */}
         {resumeBanner && (
-          <div className="fixed bottom-4 right-4 z-50 bg-emerald-600 text-white px-4 py-3 rounded-2xl shadow-xl flex items-center gap-3 text-xs font-bold max-w-sm">
-            <span className="truncate">✅ Ready: {resumeBanner.title}</span>
+          <div className="fixed bottom-4 right-4 z-50 bg-slate-900 text-white px-4 py-3 rounded-xl border border-slate-800 shadow-xl flex items-center gap-3 text-xs font-semibold max-w-sm">
+            <CheckCircle
+              size={18}
+              weight="duotone"
+              className="text-emerald-400 shrink-0"
+            />
+            <span className="truncate">Ready: {resumeBanner.title}</span>
             <a
               href={resumeBanner.url}
               target="_blank"
               rel="noopener noreferrer"
               onClick={() => setResumeBanner(null)}
-              className="bg-white text-emerald-700 px-3 py-1.5 rounded-lg font-extrabold shrink-0"
+              className="bg-white text-slate-900 px-2.5 py-1.5 rounded-lg font-bold shrink-0 inline-flex items-center gap-1"
             >
-              Open PDF ↗
+              Open
+              <ArrowUpRight size={12} weight="bold" />
             </a>
             <button
               type="button"
+              aria-label="Dismiss"
               onClick={() => setResumeBanner(null)}
-              className="text-white/80 hover:text-white font-bold cursor-pointer"
+              className="text-slate-400 hover:text-white cursor-pointer"
             >
-              ✕
+              <X size={14} weight="bold" />
             </button>
           </div>
         )}
 
         {/* ADMIN UPLOAD MODAL WITH REAL % PROGRESS */}
         {showUploadModal && isAdmin && (
-          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-            <div className="bg-white p-6 rounded-3xl shadow-2xl max-w-md w-full relative animate-fade-in">
+          <div
+            className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+            onClick={() => !isUploading && setShowUploadModal(false)}
+          >
+            <div
+              className="bg-white p-6 rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full relative max-h-[90vh] overflow-y-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
               <button
                 type="button"
                 disabled={isUploading}
+                aria-label="Close modal"
                 onClick={() => setShowUploadModal(false)}
-                className="absolute top-4 right-4 text-gray-400 font-bold hover:text-gray-800 text-xl cursor-pointer disabled:opacity-40"
+                className="absolute top-4 right-4 w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center transition cursor-pointer disabled:opacity-40"
               >
-                ✕
+                <X size={16} weight="bold" />
               </button>
-              <h2 className="text-xl font-bold text-gray-900 mb-1">
+              <h2 className="text-lg font-bold text-slate-950 mb-0.5">
                 Upload {isPremium ? "HD Detailed (Premium)" : "Free"} PDF
               </h2>
-              <p className="text-xs text-purple-600 font-bold mb-4">
+              <p className="text-xs text-blue-600 font-semibold mb-4">
                 Branch: {branchName}
               </p>
 
               <form onSubmit={handleAdminNoteUpload} className="space-y-4">
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
                     PDF Title
                   </label>
                   <input
@@ -1329,14 +1486,14 @@ export default function NotesPage({
                     required
                     disabled={isUploading}
                     type="text"
-                    placeholder="Eg. Unit 1-2 Complete Handwritten Notes"
-                    className="w-full border border-gray-200 rounded-xl p-3 text-sm outline-none focus:border-purple-500 font-medium disabled:bg-gray-50"
+                    placeholder="e.g. Unit 1–2 Complete Handwritten Notes"
+                    className="w-full border border-slate-200 rounded-xl p-2.5 text-sm outline-none focus:border-blue-600 font-medium disabled:bg-slate-50"
                   />
                 </div>
 
                 <div className="flex gap-3">
                   <div className="flex-1">
-                    <label className="block text-xs font-bold text-gray-700 mb-1">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
                       Total Pages
                     </label>
                     <input
@@ -1345,13 +1502,13 @@ export default function NotesPage({
                       min="0"
                       disabled={isUploading}
                       defaultValue={isPremium ? "300" : "25"}
-                      className="w-full border border-gray-200 rounded-xl p-3 text-sm outline-none focus:border-purple-500 font-medium disabled:bg-gray-50"
+                      className="w-full border border-slate-200 rounded-xl p-2.5 text-sm outline-none focus:border-blue-600 font-medium disabled:bg-slate-50"
                     />
                   </div>
 
                   {isPremium && (
                     <div className="flex-1">
-                      <label className="block text-xs font-bold text-gray-700 mb-1">
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
                         Price (₹)
                       </label>
                       <input
@@ -1361,7 +1518,7 @@ export default function NotesPage({
                         min="1"
                         disabled={isUploading}
                         defaultValue="19"
-                        className="w-full border border-gray-200 rounded-xl p-3 text-sm outline-none focus:border-purple-500 font-medium disabled:bg-gray-50"
+                        className="w-full border border-slate-200 rounded-xl p-2.5 text-sm outline-none focus:border-blue-600 font-medium disabled:bg-slate-50"
                       />
                     </div>
                   )}
@@ -1369,7 +1526,7 @@ export default function NotesPage({
 
                 {/* Cover Image (Optional) + PDF (Required) */}
                 <div className="flex gap-3 pt-1">
-                  <div className="flex-1 border-2 border-dashed border-gray-300 rounded-xl p-4 text-center hover:bg-gray-50 transition">
+                  <div className="flex-1 border-2 border-dashed border-slate-200 rounded-xl p-4 text-center hover:border-blue-400 hover:bg-blue-50/30 transition">
                     <input
                       type="file"
                       accept="image/*"
@@ -1382,19 +1539,17 @@ export default function NotesPage({
                     />
                     <label
                       htmlFor="noteThumbUpload"
-                      className="cursor-pointer flex flex-col items-center"
+                      className="cursor-pointer flex flex-col items-center gap-1"
                     >
-                      <span className="text-2xl mb-1.5">🖼️</span>
-                      <span className="text-[11px] font-bold text-blue-600 line-clamp-1">
+                      <ImageIcon size={22} weight="duotone" className="text-blue-600" />
+                      <span className="text-[11px] font-semibold text-slate-700 line-clamp-1">
                         {thumbnailFile ? thumbnailFile.name : "Cover Image"}
                       </span>
-                      <span className="text-[10px] text-gray-400 mt-0.5">
-                        (Optional)
-                      </span>
+                      <span className="text-[10px] text-slate-400">(Optional)</span>
                     </label>
                   </div>
 
-                  <div className="flex-1 border-2 border-dashed border-gray-300 rounded-xl p-4 text-center hover:bg-gray-50 transition">
+                  <div className="flex-1 border-2 border-dashed border-slate-200 rounded-xl p-4 text-center hover:border-blue-400 hover:bg-blue-50/30 transition">
                     <input
                       type="file"
                       accept=".pdf,application/pdf"
@@ -1408,47 +1563,53 @@ export default function NotesPage({
                     />
                     <label
                       htmlFor="pdfUpload"
-                      className="cursor-pointer flex flex-col items-center"
+                      className="cursor-pointer flex flex-col items-center gap-1"
                     >
-                      <span className="text-2xl mb-1.5">📄</span>
-                      <span className="text-[11px] font-bold text-purple-600 line-clamp-1">
+                      <UploadSimple size={22} weight="duotone" className="text-blue-600" />
+                      <span className="text-[11px] font-semibold text-slate-700 line-clamp-1">
                         {uploadFile ? uploadFile.name : "Select PDF"}
                       </span>
-                      <span className="text-[10px] text-gray-400 mt-0.5">
-                        (Required)
-                      </span>
+                      <span className="text-[10px] text-slate-400">(Required)</span>
                     </label>
                   </div>
                 </div>
 
                 {/* Live Upload Progress Bar */}
                 {isUploading && uploadProgress && (
-                  <div className="bg-purple-50 border border-purple-100 rounded-2xl p-3.5 space-y-2">
-                    <div className="flex items-center justify-between text-xs font-extrabold">
-                      <span className="text-purple-800">
-                        {uploadProgress.stage === "processing"
-                          ? "⚙️ Saving PDF to server..."
-                          : `⬆️ Uploading... ${uploadProgress.loadedMB} / ${uploadProgress.totalMB} MB`}
+                  <div className="bg-blue-50/70 border border-blue-200/70 rounded-xl p-3.5 space-y-2">
+                    <div className="flex items-center justify-between text-xs font-semibold">
+                      <span className="text-slate-800 inline-flex items-center gap-1.5">
+                        {uploadProgress.stage === "processing" ? (
+                          <>
+                            <GearSix size={14} weight="duotone" className="animate-spin text-blue-600" />
+                            Saving PDF to server...
+                          </>
+                        ) : (
+                          <>
+                            <UploadSimple size={14} weight="bold" className="text-blue-600" />
+                            Uploading {uploadProgress.loadedMB} / {uploadProgress.totalMB} MB
+                          </>
+                        )}
                       </span>
-                      <span className="text-purple-700 bg-white px-2 py-0.5 rounded-md shadow-xs">
+                      <span className="text-blue-700 bg-white border border-blue-100 px-2 py-0.5 rounded-md tabular-nums">
                         {uploadProgress.percent}%
                       </span>
                     </div>
-                    <div className="w-full h-2.5 bg-purple-200/70 rounded-full overflow-hidden">
+                    <div className="w-full h-2 bg-blue-200/60 rounded-full overflow-hidden">
                       <div
-                        className="h-full bg-gradient-to-r from-indigo-600 via-purple-600 to-fuchsia-600 rounded-full transition-all duration-200"
+                        className="h-full bg-blue-600 rounded-full transition-all duration-200"
                         style={{ width: `${uploadProgress.percent}%` }}
                       />
                     </div>
                   </div>
                 )}
 
-                <div className="flex gap-2 mt-2">
+                <div className="flex gap-2 pt-1">
                   {isUploading && (
                     <button
                       type="button"
                       onClick={handleCancelUpload}
-                      className="px-4 bg-red-50 text-red-600 border border-red-200 font-bold p-3 rounded-xl text-sm hover:bg-red-100 transition cursor-pointer"
+                      className="px-4 bg-red-50 text-red-600 border border-red-200 font-semibold py-2.5 rounded-xl text-xs hover:bg-red-100 transition cursor-pointer"
                     >
                       Cancel
                     </button>
@@ -1456,7 +1617,7 @@ export default function NotesPage({
                   <button
                     type="submit"
                     disabled={isUploading}
-                    className="flex-1 bg-gray-900 text-white font-bold p-3 rounded-xl text-sm hover:bg-gray-800 transition shadow-md cursor-pointer disabled:opacity-75"
+                    className="flex-1 bg-slate-900 hover:bg-slate-800 text-white font-semibold py-2.5 rounded-xl text-sm transition cursor-pointer disabled:opacity-70"
                   >
                     {isUploading
                       ? uploadProgress?.stage === "processing"
@@ -1473,34 +1634,35 @@ export default function NotesPage({
         {/* ADMIN EDIT NOTE MODAL WITH REAL % PROGRESS */}
         {editingNote && isAdmin && (
           <div
-            className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+            className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
             onClick={() => {
               if (!isUpdatingNote) setEditingNote(null);
             }}
           >
             <div
-              className="bg-white p-6 rounded-3xl shadow-2xl max-w-md w-full relative animate-fade-in"
+              className="bg-white p-6 rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full relative max-h-[90vh] overflow-y-auto"
               onClick={(e) => e.stopPropagation()}
             >
               <button
                 type="button"
                 disabled={isUpdatingNote}
+                aria-label="Close modal"
                 onClick={() => setEditingNote(null)}
-                className="absolute top-4 right-4 text-gray-400 font-bold hover:text-gray-800 text-xl cursor-pointer disabled:opacity-40"
+                className="absolute top-4 right-4 w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center transition cursor-pointer disabled:opacity-40"
               >
-                ✕
+                <X size={16} weight="bold" />
               </button>
-              <h2 className="text-xl font-extrabold text-gray-900 mb-1 flex items-center gap-2">
-                ✏️ Edit Note
+              <h2 className="text-lg font-bold text-slate-950 mb-0.5 flex items-center gap-2">
+                <PencilSimple size={18} weight="duotone" className="text-blue-600" />
+                Edit Note
               </h2>
-              <p className="text-xs text-gray-500 font-medium mb-4">
-                Thumbnail, Title, Pages ya PDF update karein (saved
-                permanently).
+              <p className="text-xs text-slate-500 mb-4">
+                Thumbnail, title, pages ya PDF update karein.
               </p>
 
               <form onSubmit={handleAdminNoteUpdate} className="space-y-4">
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
                     PDF Title
                   </label>
                   <input
@@ -1509,13 +1671,13 @@ export default function NotesPage({
                     type="text"
                     value={editTitle}
                     onChange={(e) => setEditTitle(e.target.value)}
-                    className="w-full border border-gray-200 rounded-xl p-2.5 text-sm outline-none focus:border-purple-500 font-bold text-gray-800 disabled:bg-gray-50"
+                    className="w-full border border-slate-200 rounded-xl p-2.5 text-sm outline-none focus:border-blue-600 font-medium text-slate-900 disabled:bg-slate-50"
                   />
                 </div>
 
                 <div className="flex gap-3">
                   <div className="flex-1">
-                    <label className="block text-xs font-bold text-gray-700 mb-1">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
                       Total Pages
                     </label>
                     <input
@@ -1524,13 +1686,13 @@ export default function NotesPage({
                       disabled={isUpdatingNote}
                       value={editPages}
                       onChange={(e) => setEditPages(e.target.value)}
-                      className="w-full border border-gray-200 rounded-xl p-2.5 text-sm outline-none focus:border-purple-500 font-bold text-gray-800 disabled:bg-gray-50"
+                      className="w-full border border-slate-200 rounded-xl p-2.5 text-sm outline-none focus:border-blue-600 font-semibold text-slate-800 disabled:bg-slate-50"
                     />
                   </div>
 
                   {isPremium && (
                     <div className="flex-1">
-                      <label className="block text-xs font-bold text-gray-700 mb-1">
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
                         Price (₹)
                       </label>
                       <input
@@ -1540,14 +1702,14 @@ export default function NotesPage({
                         disabled={isUpdatingNote}
                         value={editPrice}
                         onChange={(e) => setEditPrice(e.target.value)}
-                        className="w-full border border-gray-200 rounded-xl p-2.5 text-sm outline-none focus:border-purple-500 font-bold text-gray-800 disabled:bg-gray-50"
+                        className="w-full border border-slate-200 rounded-xl p-2.5 text-sm outline-none focus:border-blue-600 font-semibold text-slate-800 disabled:bg-slate-50"
                       />
                     </div>
                   )}
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Direct Cover Image URL (Optional)
                   </label>
                   <input
@@ -1556,12 +1718,12 @@ export default function NotesPage({
                     value={editThumbUrl}
                     onChange={(e) => setEditThumbUrl(e.target.value)}
                     placeholder="https://... (ya neeche nayi photo chunein)"
-                    className="w-full border border-gray-200 rounded-xl p-2.5 text-xs outline-none focus:border-purple-500 font-semibold text-gray-800 disabled:bg-gray-50"
+                    className="w-full border border-slate-200 rounded-xl p-2.5 text-xs outline-none focus:border-blue-600 font-medium text-slate-800 disabled:bg-slate-50"
                   />
                 </div>
 
                 <div className="flex gap-3">
-                  <div className="flex-1 border-2 border-dashed border-purple-200 rounded-xl p-4 text-center hover:bg-purple-50/40 transition">
+                  <div className="flex-1 border-2 border-dashed border-slate-200 rounded-xl p-4 text-center hover:border-blue-400 hover:bg-blue-50/30 transition">
                     <input
                       type="file"
                       accept="image/*"
@@ -1574,16 +1736,16 @@ export default function NotesPage({
                     />
                     <label
                       htmlFor="editNoteThumbUpload"
-                      className="cursor-pointer flex flex-col items-center"
+                      className="cursor-pointer flex flex-col items-center gap-1.5"
                     >
-                      <span className="text-2xl mb-1">🖼️</span>
-                      <span className="text-[10px] font-extrabold text-purple-700 line-clamp-1">
+                      <ImageIcon size={22} weight="duotone" className="text-blue-600" />
+                      <span className="text-[11px] font-semibold text-slate-700 line-clamp-1">
                         {editThumbFile ? editThumbFile.name : "New Cover Photo"}
                       </span>
                     </label>
                   </div>
 
-                  <div className="flex-1 border-2 border-dashed border-gray-200 rounded-xl p-4 text-center hover:bg-gray-50 transition">
+                  <div className="flex-1 border-2 border-dashed border-slate-200 rounded-xl p-4 text-center hover:border-blue-400 hover:bg-blue-50/30 transition">
                     <input
                       type="file"
                       accept=".pdf,application/pdf"
@@ -1596,10 +1758,10 @@ export default function NotesPage({
                     />
                     <label
                       htmlFor="editNotePdfUpload"
-                      className="cursor-pointer flex flex-col items-center"
+                      className="cursor-pointer flex flex-col items-center gap-1.5"
                     >
-                      <span className="text-2xl mb-1">📄</span>
-                      <span className="text-[10px] font-extrabold text-gray-600 line-clamp-1">
+                      <UploadSimple size={22} weight="duotone" className="text-blue-600" />
+                      <span className="text-[11px] font-semibold text-slate-700 line-clamp-1">
                         {editPdfFile ? editPdfFile.name : "Replace PDF (Opt.)"}
                       </span>
                     </label>
@@ -1608,27 +1770,35 @@ export default function NotesPage({
 
                 {/* Live Update Progress Bar */}
                 {isUpdatingNote && editProgress && (
-                  <div className="bg-purple-50 border border-purple-100 rounded-2xl p-3.5 space-y-2">
-                    <div className="flex items-center justify-between text-xs font-extrabold">
-                      <span className="text-purple-800">
-                        {editProgress.stage === "processing"
-                          ? "⚙️ Saving changes..."
-                          : `⬆️ Uploading... ${editProgress.percent}%`}
+                  <div className="bg-blue-50/70 border border-blue-200/70 rounded-xl p-3.5 space-y-2">
+                    <div className="flex items-center justify-between text-xs font-semibold">
+                      <span className="text-slate-800 inline-flex items-center gap-1.5">
+                        {editProgress.stage === "processing" ? (
+                          <>
+                            <GearSix size={14} weight="duotone" className="animate-spin text-blue-600" />
+                            Saving changes...
+                          </>
+                        ) : (
+                          <>
+                            <UploadSimple size={14} weight="bold" className="text-blue-600" />
+                            Uploading {editProgress.percent}%
+                          </>
+                        )}
                       </span>
-                      <span className="text-purple-700 bg-white px-2 py-0.5 rounded-md shadow-xs">
+                      <span className="text-blue-700 bg-white border border-blue-100 px-2 py-0.5 rounded-md tabular-nums">
                         {editProgress.percent}%
                       </span>
                     </div>
-                    <div className="w-full h-2.5 bg-purple-200/70 rounded-full overflow-hidden">
+                    <div className="w-full h-2 bg-blue-200/60 rounded-full overflow-hidden">
                       <div
-                        className="h-full bg-gradient-to-r from-indigo-600 via-purple-600 to-fuchsia-600 rounded-full transition-all duration-200"
+                        className="h-full bg-blue-600 rounded-full transition-all duration-200"
                         style={{ width: `${editProgress.percent}%` }}
                       />
                     </div>
                   </div>
                 )}
 
-                <div className="flex gap-2 pt-1">
+                <div className="flex gap-2.5 pt-1">
                   <button
                     type="button"
                     onClick={() => {
@@ -1638,14 +1808,14 @@ export default function NotesPage({
                         setEditingNote(null);
                       }
                     }}
-                    className="flex-1 bg-gray-100 text-gray-700 font-bold p-3 rounded-xl text-sm hover:bg-gray-200 transition cursor-pointer"
+                    className="flex-1 bg-slate-100 text-slate-700 font-semibold py-2.5 rounded-xl text-sm hover:bg-slate-200/80 transition cursor-pointer"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
                     disabled={isUpdatingNote}
-                    className="flex-1 bg-purple-600 text-white font-bold p-3 rounded-xl text-sm hover:bg-purple-700 transition shadow-md cursor-pointer disabled:opacity-75"
+                    className="flex-1 bg-slate-900 hover:bg-slate-800 text-white font-semibold py-2.5 rounded-xl text-sm transition cursor-pointer disabled:opacity-70"
                   >
                     {isUpdatingNote
                       ? editProgress?.stage === "processing"
@@ -1655,6 +1825,52 @@ export default function NotesPage({
                   </button>
                 </div>
               </form>
+            </div>
+          </div>
+        )}
+
+        {/* IN-APP DELETE CONFIRMATION MODAL */}
+        {isAdmin && deleteTarget && (
+          <div
+            className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+            onClick={() => !isDeleting && setDeleteTarget(null)}
+          >
+            <div
+              className="bg-white p-6 rounded-2xl border border-slate-200 shadow-2xl max-w-sm w-full space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="w-11 h-11 rounded-xl bg-red-50 border border-red-100 text-red-600 flex items-center justify-center">
+                <Trash size={20} weight="duotone" />
+              </div>
+              <div>
+                <h2 className="text-base font-bold text-slate-950">
+                  Delete this note PDF?
+                </h2>
+                <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                  <span className="font-semibold text-slate-800">
+                    {deleteTarget.title}
+                  </span>{" "}
+                  permanently delete ho jayega aur students ko nahi dikhega.
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={isDeleting}
+                  onClick={() => setDeleteTarget(null)}
+                  className="bg-slate-100 hover:bg-slate-200/80 text-slate-700 font-semibold py-2.5 rounded-xl text-xs transition cursor-pointer disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={isDeleting}
+                  onClick={confirmDeleteNote}
+                  className="bg-red-600 hover:bg-red-700 text-white font-semibold py-2.5 rounded-xl text-xs transition cursor-pointer disabled:opacity-60"
+                >
+                  {isDeleting ? "Deleting..." : "Delete"}
+                </button>
+              </div>
             </div>
           </div>
         )}
