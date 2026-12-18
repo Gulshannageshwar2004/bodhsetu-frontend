@@ -66,18 +66,18 @@ const EXTRA_COURSE_GROUPS: {
       { slug: "mba-analytics", label: "MBA Analytics" },
     ],
   },
-  {
-    group: "M.Tech",
-    allToken: "mtech-all",
+    {
+    group: "Nursing",
+    allToken: "nursing-all",
     branches: [
-      { slug: "mtech-cse", label: "M.Tech CSE" },
-      { slug: "mtech-ds-ai", label: "M.Tech DS & AI" },
-      { slug: "mtech-vlsi", label: "M.Tech VLSI" },
-      { slug: "mtech-me", label: "M.Tech ME" },
-      { slug: "mtech-ce", label: "M.Tech CE" },
-      { slug: "mtech-ee", label: "M.Tech EE" },
+      { slug: "bsc-nursing", label: "B.Sc Nursing" },
+      { slug: "gnm-nursing", label: "GNM Nursing" },
+      { slug: "anm-nursing", label: "ANM Nursing" },
+      { slug: "pb-bsc-nursing", label: "Post Basic B.Sc" },
+      { slug: "msc-nursing", label: "M.Sc Nursing" },
     ],
   },
+
 ];
 
 const ALL_BRANCH_SLUGS = BRANCHES.map((b) => b.slug);
@@ -94,6 +94,7 @@ const BRANCH_LABEL_MAP: Record<string, string> = Object.fromEntries([
   ["pharmacy-all", "All Pharmacy"],
   ["mba-all", "All MBA"],
   ["mtech-all", "All M.Tech"],
+  ["nursing-all", "All Nursing"],
 ]);
 
 const BOOK_CATEGORIES = [
