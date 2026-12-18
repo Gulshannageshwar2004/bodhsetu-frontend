@@ -2405,18 +2405,30 @@ export default function AdminDashboardPage() {
                         </option>
                       ))}
                     </select>
-                    <select
-                      value={pyqBranchFilter}
-                      onChange={(e) => setPyqBranchFilter(e.target.value)}
-                      className={`border rounded-xl px-3 py-2 text-xs font-bold outline-none ${inputCls}`}
-                    >
-                      <option value="all">All Branches</option>
-                      {BRANCHES.map((b) => (
-                        <option key={b.label} value={b.label}>
-                          {b.label}
-                        </option>
-                      ))}
+                        <select
+                        value={pyqBranchFilter}
+                        onChange={(e) => setPyqBranchFilter(e.target.value)}
+                        className={`border rounded-xl px-3 py-2 text-xs font-bold outline-none ${inputCls}`}
+                      >
+                        <option value="all">All Courses &amp; Branches</option>
+                        <optgroup label="B.Tech / Engineering">
+                          {BRANCHES.map((b) => (
+                            <option key={b.slug} value={b.slug}>
+                              {b.label}
+                            </option>
+                          ))}
+                        </optgroup>
+                        {EXTRA_COURSE_GROUPS.map((g) => (
+                          <optgroup key={g.group} label={g.group}>
+                            {g.branches.map((b) => (
+                              <option key={b.slug} value={b.slug}>
+                                {b.label}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ))}
                     </select>
+
                     <button
                       type="button"
                       onClick={openCreatePyq}
