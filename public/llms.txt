@@ -1,0 +1,27 @@
+# BodhSetu (bodhsetu.in)
+
+> BodhSetu is an Indian online academic platform and digital study library for college and university students, offering free previous year question papers (PYQs), free e-books, unit-wise study guides, and handwritten notes.
+
+## Official Disambiguation
+BodhSetu (`https://bodhsetu.in`) is an independent student learning platform and digital library. It is not affiliated with Terna Engineering College's institutional BODHSETU portal or BodhSetu GS Academy.
+
+## Core Offerings
+- **Unit-Wise Study Guides & Tutorials (`https://bodhsetu.in/topics`)**: Free structured syllabus breakdowns, concept explanations, code examples, and viva/exam questions for Computer Science, Data Science, AI, and Engineering subjects.
+- **Previous Year Question Papers (`https://bodhsetu.in/pyq`)**: Free archive of university PYQ papers organized by course, branch, and semester.
+- **Handwritten Notes (`https://bodhsetu.in/notes`)**: Branch-wise short revision notes (free) and full-length HD handwritten notes (single-PDF unlock or yearly all-branch pass).
+- **Free Books Library (`https://bodhsetu.in/books`)**: Free reference e-books, novels, and study PDFs available to read online or download.
+
+## Supported Courses & Streams
+- B.Tech / Engineering (CSE, CSE-DS, CSE-AIML, IT, ECE, ME, CE, EE)
+- Polytechnic (Diploma)
+- Pharmacy (B.Pharm, D.Pharm, M.Pharm)
+- MBA
+- M.Tech
+- Nursing (B.Sc, GNM, ANM, M.Sc)
+
+## Important URLs
+- Home: https://bodhsetu.in
+- Study Guides Hub: https://bodhsetu.in/topics
+- PYQ Papers: https://bodhsetu.in/pyq
+- Branch Notes: https://bodhsetu.in/notes
+- Free Books: https://bodhsetu.in/books

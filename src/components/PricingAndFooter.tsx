@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -11,6 +11,7 @@ import {
   FileText,
   ShieldCheck,
 } from "@phosphor-icons/react";
+import { getYearlyPricing, type YearlyPricing } from "../utils/pricing";
 
 interface PricingAndFooterProps {
   onGetPremium: () => void;
@@ -21,14 +22,32 @@ export default function PricingAndFooter({
   onGetPremium,
   onExploreNotes,
 }: PricingAndFooterProps) {
+  const [pricing, setPricing] = useState<YearlyPricing>(() =>
+    getYearlyPricing()
+  );
+
+  useEffect(() => {
+    setPricing(getYearlyPricing());
+  }, []);
+
   return (
-    <div className="flex flex-col gap-8 mt-2">
+    <div className="flex flex-col gap-6 sm:gap-8 mt-2">
       {/* ======= STUDY PLANS & PRICING ======= */}
-      <section className="bg-white rounded-2xl md:rounded-3xl p-5 sm:p-7 md:p-9 border border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
-        <div className="max-w-2xl mb-8">
-          <span className="inline-flex items-center gap-1.5 bg-blue-50 text-blue-700 border border-blue-100 text-[11px] font-semibold px-2.5 py-1 rounded-md mb-3">
-            Simple Student Pricing
-          </span>
+      <section className="bg-white rounded-2xl md:rounded-3xl p-4 sm:p-7 md:p-9 border border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+        <div className="max-w-2xl mb-6 sm:mb-8">
+          <div className="flex flex-wrap items-center gap-2 mb-3">
+            <span className="inline-flex items-center bg-blue-50 text-blue-700 border border-blue-100 text-[11px] font-semibold px-2.5 py-1 rounded-md">
+              Simple Student Pricing
+            </span>
+
+            {pricing.isOfferActive && (
+              <span className="inline-flex items-center gap-1.5 bg-amber-50 text-amber-800 border border-amber-200/80 text-[11px] font-semibold px-2.5 py-1 rounded-md tabular-nums">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                {pricing.offerLabel} · {pricing.discountPercent}% Off Yearly Pass
+              </span>
+            )}
+          </div>
+
           <h2 className="text-xl sm:text-2xl md:text-3xl font-extrabold tracking-tight text-slate-950 leading-tight">
             Books &amp; PYQs are always free. Pay only for full HD notes.
           </h2>
@@ -39,11 +58,11 @@ export default function PricingAndFooter({
           </p>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-5">
           {/* Plan 1: Free Access */}
-          <div className="rounded-2xl p-6 flex flex-col bg-slate-50/70 border border-slate-200/85">
+          <div className="rounded-2xl p-5 sm:p-6 flex flex-col bg-slate-50/70 border border-slate-200/85">
             <div className="flex items-center justify-between gap-2 mb-4">
-              <div className="w-10 h-10 rounded-xl bg-white border border-slate-200/80 text-emerald-600 flex items-center justify-center">
+              <div className="w-10 h-10 rounded-xl bg-white border border-slate-200/80 text-emerald-600 flex items-center justify-center shrink-0">
                 <BookOpen size={20} weight="duotone" />
               </div>
               <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/70 px-2.5 py-0.5 rounded-md">
@@ -97,16 +116,16 @@ export default function PricingAndFooter({
             <button
               type="button"
               onClick={onExploreNotes}
-              className="w-full py-2.5 px-4 rounded-xl bg-white border border-slate-300 text-slate-800 font-semibold text-xs sm:text-sm hover:bg-slate-100 hover:border-slate-400 transition cursor-pointer"
+              className="w-full py-3 sm:py-2.5 px-4 rounded-xl bg-white border border-slate-300 text-slate-800 font-semibold text-xs sm:text-sm hover:bg-slate-100 hover:border-slate-400 transition cursor-pointer"
             >
               Browse Free Notes
             </button>
           </div>
 
           {/* Plan 2: Single HD Detailed PDF (₹19) */}
-          <div className="rounded-2xl p-6 flex flex-col bg-white border border-blue-600/35 ring-1 ring-blue-600/10 shadow-sm relative">
+          <div className="rounded-2xl p-5 sm:p-6 flex flex-col bg-white border border-blue-600/35 ring-1 ring-blue-600/10 shadow-sm relative">
             <div className="flex items-center justify-between gap-2 mb-4">
-              <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-100 text-blue-600 flex items-center justify-center">
+              <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-100 text-blue-600 flex items-center justify-center shrink-0">
                 <FileText size={20} weight="duotone" />
               </div>
               <span className="text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200/70 px-2.5 py-0.5 rounded-md">
@@ -168,22 +187,35 @@ export default function PricingAndFooter({
             <button
               type="button"
               onClick={onExploreNotes}
-              className="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs sm:text-sm transition cursor-pointer inline-flex items-center justify-center gap-1.5"
+              className="w-full py-3 sm:py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs sm:text-sm transition cursor-pointer inline-flex items-center justify-center gap-1.5"
             >
               <span>View Detailed Notes</span>
               <ArrowRight size={14} weight="bold" />
             </button>
           </div>
 
-          {/* Plan 3: Yearly All-Branch Pass (₹499 / Year) */}
-          <div className="rounded-2xl p-6 flex flex-col bg-slate-900 text-white border border-slate-800 shadow-md relative overflow-hidden">
+          {/* Plan 3: Yearly All-Branch Pass (Auto-Reverting New Year Offer) */}
+          <div
+            className={`rounded-2xl p-5 sm:p-6 flex flex-col bg-slate-900 text-white shadow-md relative overflow-hidden border ${
+              pricing.isOfferActive
+                ? "border-slate-700/90 ring-1 ring-amber-400/25"
+                : "border-slate-800"
+            }`}
+          >
             <div className="flex items-center justify-between gap-2 mb-4">
-              <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-400/30 text-amber-400 flex items-center justify-center">
+              <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-400/30 text-amber-400 flex items-center justify-center shrink-0">
                 <Crown size={20} weight="duotone" />
               </div>
-              <span className="text-[11px] font-semibold text-amber-300 bg-amber-500/15 border border-amber-400/30 px-2.5 py-0.5 rounded-md">
-                Best Value · Yearly
-              </span>
+
+              {pricing.isOfferActive ? (
+                <span className="text-[11px] font-semibold text-amber-300 bg-amber-500/15 border border-amber-400/30 px-2.5 py-0.5 rounded-md tabular-nums">
+                  {pricing.offerLabel} · {pricing.discountPercent}% Off
+                </span>
+              ) : (
+                <span className="text-[11px] font-semibold text-amber-300 bg-amber-500/15 border border-amber-400/30 px-2.5 py-0.5 rounded-md">
+                  Best Value · Yearly
+                </span>
+              )}
             </div>
 
             <h3 className="text-base font-bold text-white">
@@ -193,13 +225,34 @@ export default function PricingAndFooter({
               One plan for both semesters — unlock every HD PDF across all streams.
             </p>
 
-            <div className="mt-5 mb-5 pb-5 border-b border-slate-800 flex items-baseline gap-1.5">
-              <span className="text-3xl font-extrabold tracking-tight text-white tabular-nums">
-                ₹499
-              </span>
-              <span className="text-xs text-slate-400 font-medium">
-                / 12 months
-              </span>
+            {/* Clean Editorial Price Block */}
+            <div className="mt-5 mb-5 pb-5 border-b border-slate-800">
+              <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+                <span className="text-3xl sm:text-[34px] leading-none font-extrabold tracking-tight text-white tabular-nums">
+                  ₹{pricing.activePrice}
+                </span>
+
+                {pricing.isOfferActive && (
+                  <span className="text-base sm:text-lg font-semibold text-slate-400 line-through decoration-slate-400/90 decoration-[1.5px] tabular-nums">
+                    ₹{pricing.basePrice}
+                  </span>
+                )}
+
+                <span className="text-xs text-slate-400 font-medium">
+                  / 12 months
+                </span>
+              </div>
+
+              {pricing.isOfferActive && (
+                <div className="mt-2.5 flex flex-wrap items-center gap-2 text-[11px]">
+                  <span className="inline-flex items-center rounded-md bg-emerald-500/15 border border-emerald-400/25 px-2 py-0.5 font-semibold text-emerald-300 tabular-nums">
+                    Save ₹{pricing.savings}
+                  </span>
+                  <span className="text-slate-400 font-medium">
+                    Valid till {pricing.validUntilLabel}
+                  </span>
+                </div>
+              )}
             </div>
 
             <ul className="text-xs text-slate-300 space-y-2.5 mb-6 font-medium flex-1">
@@ -242,9 +295,13 @@ export default function PricingAndFooter({
             <button
               type="button"
               onClick={onGetPremium}
-              className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-950 font-bold text-xs sm:text-sm transition cursor-pointer inline-flex items-center justify-center gap-1.5"
+              className="w-full py-3 sm:py-2.5 px-4 rounded-xl bg-white hover:bg-slate-100 active:scale-[0.99] text-slate-950 font-bold text-xs sm:text-sm transition cursor-pointer inline-flex items-center justify-center gap-1.5 tabular-nums"
             >
-              <span>Get Yearly Pass</span>
+              <span>
+                {pricing.isOfferActive
+                  ? `Get Yearly Pass — ₹${pricing.activePrice}`
+                  : "Get Yearly Pass"}
+              </span>
               <ArrowRight size={14} weight="bold" />
             </button>
           </div>
@@ -252,11 +309,12 @@ export default function PricingAndFooter({
       </section>
 
       {/* ======= CLEAN STRUCTURED FOOTER ======= */}
-      <footer className="bg-white rounded-2xl md:rounded-3xl p-6 md:p-8 border border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-8 pb-7 border-b border-slate-100">
+      <footer className="bg-white rounded-2xl md:rounded-3xl p-5 sm:p-6 md:p-8 border border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+        <div className="grid grid-cols-2 md:grid-cols-12 gap-6 sm:gap-8 pb-6 sm:pb-7 border-b border-slate-100">
           {/* Brand & Support Column */}
-          <div className="md:col-span-5 space-y-3">
+          <div className="col-span-2 md:col-span-5 space-y-3">
             <div className="flex items-center gap-3">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src="/icon.png"
                 alt="BodhSetu"
@@ -291,7 +349,7 @@ export default function PricingAndFooter({
           </div>
 
           {/* Study Resources Links */}
-          <div className="md:col-span-3 space-y-2.5">
+          <div className="col-span-1 md:col-span-3 space-y-2.5">
             <h5 className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
               Study Material
             </h5>
@@ -320,11 +378,11 @@ export default function PricingAndFooter({
           </div>
 
           {/* Legal & Compliance Links */}
-          <div className="md:col-span-4 space-y-2.5">
+          <div className="col-span-1 md:col-span-4 space-y-2.5">
             <h5 className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
               Company &amp; Policies
             </h5>
-            <ul className="grid grid-cols-2 gap-y-2 gap-x-4 text-xs font-semibold text-slate-600">
+            <ul className="space-y-2 md:space-y-0 md:grid md:grid-cols-2 md:gap-y-2 md:gap-x-4 text-xs font-semibold text-slate-600">
               <li>
                 <Link
                   href="/policies#about"
@@ -369,7 +427,7 @@ export default function PricingAndFooter({
           </div>
         </div>
 
-        <div className="pt-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-slate-400 font-medium">
+        <div className="pt-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-slate-400 font-medium text-center sm:text-left">
           <span>
             © {new Date().getFullYear()} BodhSetu (bodhsetu.in). All rights
             reserved.

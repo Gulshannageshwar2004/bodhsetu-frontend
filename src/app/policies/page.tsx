@@ -54,7 +54,7 @@ export default function PoliciesPage() {
         </h2>
         <ul className="text-sm text-gray-600 space-y-2 list-disc pl-5 leading-relaxed">
             <li>All Top Books Library e-books and short revision notes are 100% free for users.</li>
-            <li>Paid plans apply exclusively to full-length (100–300+ pages) detailed handwritten PDF notes (₹49 per PDF or ₹499 for the Lifetime All-Branch Detailed Notes Pass).</li>
+            <li>Paid plans apply exclusively to full-length  detailed handwritten PDF notes (₹19 per PDF or ₹499 for the Lifetime All-Branch Detailed Notes Pass).</li>
             <li><strong>Instant Digital Delivery:</strong> Since all products are digital PDF files, no physical shipping is involved. Access is unlocked immediately in the user&apos;s account upon successful payment verification via Razorpay.</li>
             <li>Purchased notes are for personal academic study only. Unauthorized redistribution, reselling, or sharing of paid PDFs is strictly prohibited.</li>
           </ul>

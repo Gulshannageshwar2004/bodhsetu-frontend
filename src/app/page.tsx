@@ -4,6 +4,7 @@ import React, { useState, useRef, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { toast } from "sonner";
+import { getYearlyPricing, type YearlyPricing } from "../utils/pricing";
 import {
   ArrowLeft,
   ArrowRight,
@@ -192,6 +193,7 @@ function isSafeLinkUrl(url?: string | null): boolean {
 export default function DashboardPage() {
   const router = useRouter();
   const mainRef = useRef<HTMLElement>(null);
+  const checkoutInFlightRef = useRef(false);
   const [isNotesExpanded, setIsNotesExpanded] = useState(true);
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [resumeBanner, setResumeBanner] = useState<{
@@ -201,6 +203,10 @@ export default function DashboardPage() {
   const hasResumedRef = useRef(false);
   const [activeTab, setActiveTab] = useState("dashboard");
   const [isRightSidebarOpen, setIsRightSidebarOpen] = useState(false);
+
+  const [pricing, setPricing] = useState<YearlyPricing>(() =>
+    getYearlyPricing()
+  );
 
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [showLoginModal, setShowLoginModal] = useState(false);
@@ -266,6 +272,18 @@ export default function DashboardPage() {
       setIsSidebarOpen(false);
     }
   };
+
+  const navigateTab = (tab: "dashboard" | "notes" | "books") => {
+    setActiveTab(tab);
+    setSelectedCategory(null);
+    setSelectedField(null);
+    mainRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  // Sync client-side IST pricing clock cleanly after hydration
+  useEffect(() => {
+    setPricing(getYearlyPricing());
+  }, []);
 
   // Escape key closes open modals cleanly
   useEffect(() => {
@@ -357,14 +375,27 @@ export default function DashboardPage() {
     setUserStats((prev) => ({ ...prev, downloads: prev.downloads + 1 }));
   };
 
-  const loadRazorpay = () => {
+  const loadRazorpay = (): Promise<boolean> => {
     return new Promise((resolve) => {
       if ((window as any).Razorpay) {
         resolve(true);
         return;
       }
+      const existingScript = document.querySelector(
+        'script[src="https://checkout.razorpay.com/v1/checkout.js"]'
+      );
+      if (existingScript) {
+        existingScript.addEventListener("load", () => resolve(true), {
+          once: true,
+        });
+        existingScript.addEventListener("error", () => resolve(false), {
+          once: true,
+        });
+        return;
+      }
       const script = document.createElement("script");
       script.src = "https://checkout.razorpay.com/v1/checkout.js";
+      script.async = true;
       script.onload = () => resolve(true);
       script.onerror = () => resolve(false);
       document.body.appendChild(script);
@@ -376,8 +407,18 @@ export default function DashboardPage() {
     amount: number,
     type: "premium" | "note" | "book"
   ) => {
-    const activeEmail =
-      userEmail || localStorage.getItem("bodhsetu_user_email");
+    if (checkoutInFlightRef.current) return;
+
+    const effectiveAmount =
+      type === "premium" ? getYearlyPricing().activePrice : amount;
+
+    let storedEmail = "";
+    try {
+      storedEmail = (localStorage.getItem("bodhsetu_user_email") || "").trim();
+    } catch {
+      storedEmail = "";
+    }
+    const activeEmail = (userEmail || storedEmail).trim();
 
     // 1. Guest User -> Save checkout intent & prompt Login first
     if (!activeEmail) {
@@ -386,7 +427,7 @@ export default function DashboardPage() {
         action: "pay",
         id: 0,
         title,
-        amount,
+        amount: effectiveAmount,
         checkoutType: type,
         returnPath: "/",
       });
@@ -406,8 +447,12 @@ export default function DashboardPage() {
       return;
     }
 
+    checkoutInFlightRef.current = true;
+    toast.info("Preparing secure Razorpay checkout...");
+
     const res = await loadRazorpay();
     if (!res) {
+      checkoutInFlightRef.current = false;
       toast.error("Payment gateway load nahi ho paya. Kripya dobara try karein.");
       return;
     }
@@ -416,41 +461,89 @@ export default function DashboardPage() {
       const orderResponse = await fetch(
         `${API_BASE}/api/payment/create-order/?email=${encodeURIComponent(
           activeEmail
-        )}&amount=${amount}&item_type=${encodeURIComponent(
+        )}&amount=${encodeURIComponent(
+          String(effectiveAmount)
+        )}&item_type=${encodeURIComponent(
           type
         )}&item_title=${encodeURIComponent(title)}`,
-        { method: "POST" }
+        { method: "POST", cache: "no-store" }
       );
-      const orderData = await orderResponse.json();
-      if (orderData.error) {
-        toast.error("Could not create order: " + orderData.error);
+
+      const orderData = await orderResponse.json().catch(() => null);
+      if (
+        !orderResponse.ok ||
+        !orderData ||
+        orderData.error ||
+        !orderData.order_id ||
+        !orderData.key_id
+      ) {
+        checkoutInFlightRef.current = false;
+        toast.error(
+          orderData?.error ||
+            orderData?.detail ||
+            "Order create nahi ho paya. Kripya dobara try karein."
+        );
         return;
       }
 
-      const options = {
+      const RazorpayCtor = (
+        window as unknown as {
+          Razorpay?: new (options: Record<string, unknown>) => {
+            open: () => void;
+            on: (
+              event: string,
+              cb: (resp: { error?: { description?: string } }) => void
+            ) => void;
+          };
+        }
+      ).Razorpay;
+
+      if (!RazorpayCtor) {
+        checkoutInFlightRef.current = false;
+        toast.error("Payment gateway unavailable. Page refresh karke try karein.");
+        return;
+      }
+
+      const options: Record<string, unknown> = {
         key: orderData.key_id,
         amount: orderData.amount,
         currency: "INR",
-        name: "BodhSetu Library",
-        description: `Unlock ${title}`,
+        name: "BodhSetu",
+        description:
+          type === "premium"
+            ? "Yearly All-Branch Pass (12 Months)"
+            : `Unlock ${title}`,
         order_id: orderData.order_id,
-        handler: async function (response: any) {
-          const verifyRes = await fetch(`${API_BASE}/api/payment/verify/`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              email: activeEmail,
-              razorpay_payment_id: response.razorpay_payment_id,
-              razorpay_order_id: response.razorpay_order_id,
-              razorpay_signature: response.razorpay_signature,
-              item_title: title,
-              item_type: type,
-            }),
-          });
-          const verifyData = await verifyRes.json();
-          if (verifyData.error) {
-            toast.error(verifyData.error);
-          } else {
+        handler: async (response: {
+          razorpay_payment_id: string;
+          razorpay_order_id: string;
+          razorpay_signature: string;
+        }) => {
+          toast.info("Verifying payment, please wait...");
+          try {
+            const verifyRes = await fetch(`${API_BASE}/api/payment/verify/`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                email: activeEmail,
+                razorpay_payment_id: response.razorpay_payment_id,
+                razorpay_order_id: response.razorpay_order_id,
+                razorpay_signature: response.razorpay_signature,
+                item_title: title,
+                item_type: type,
+              }),
+            });
+
+            const verifyData = await verifyRes.json().catch(() => null);
+            if (!verifyRes.ok || !verifyData || verifyData.error) {
+              toast.error(
+                verifyData?.error ||
+                  verifyData?.detail ||
+                  `Verification failed. Payment ID: ${response.razorpay_payment_id}`
+              );
+              return;
+            }
+
             if (type === "premium") {
               setSubscription({
                 plan: "Yearly Premium Plan",
@@ -461,19 +554,42 @@ export default function DashboardPage() {
                 "Payment successful. Welcome to BodhSetu Yearly Premium."
               );
             } else {
-              setUnlockedSingleNotes((prev) => [...prev, title]);
+              setUnlockedSingleNotes((prev) =>
+                prev.includes(title) ? prev : [...prev, title]
+              );
               toast.success(`Payment successful. ${title} is now unlocked.`);
             }
+
             await fetchUserProfile(activeEmail);
             setEngagementRefreshKey((k) => k + 1);
+          } catch {
+            toast.error(
+              `Network error during verification. Support ko Payment ID bhejein: ${response.razorpay_payment_id}`
+            );
+          } finally {
+            checkoutInFlightRef.current = false;
           }
+        },
+        modal: {
+          ondismiss: () => {
+            checkoutInFlightRef.current = false;
+          },
         },
         prefill: { name: userName, email: activeEmail },
         theme: { color: "#0f172a" },
       };
-      const paymentObject = new (window as any).Razorpay(options);
+
+      const paymentObject = new RazorpayCtor(options);
+      paymentObject.on("payment.failed", (resp) => {
+        checkoutInFlightRef.current = false;
+        toast.error(
+          resp?.error?.description ||
+            "Payment fail ya cancel ho gaya. Dobara try karein."
+        );
+      });
       paymentObject.open();
     } catch {
+      checkoutInFlightRef.current = false;
       toast.error("Payment processing ke dauran error aaya. Dobara try karein.");
     }
   };
@@ -568,11 +684,17 @@ export default function DashboardPage() {
         setIsRightSidebarOpen(true);
         return;
       }
+      const checkoutType = pending.checkoutType || "premium";
+      const resolvedAmount =
+        checkoutType === "premium"
+          ? getYearlyPricing().activePrice
+          : pending.amount || 19;
+
       setTimeout(() => {
         handleCheckout(
           pending.title || "BodhSetu Yearly Premium Plan",
-          pending.amount || 499,
-          pending.checkoutType || "premium"
+          resolvedAmount,
+          checkoutType
         );
       }, 450);
       return;
@@ -826,9 +948,13 @@ export default function DashboardPage() {
     setIsUploading(true);
     const formData = new FormData();
     const target = e.currentTarget;
-    const titleVal = (target.elements.namedItem("title") as HTMLInputElement)?.value || "";
-    const categoryVal = (target.elements.namedItem("category") as HTMLSelectElement)?.value || "Psychology";
-    const priceVal = (target.elements.namedItem("price") as HTMLInputElement)?.value || "0";
+    const titleVal =
+      (target.elements.namedItem("title") as HTMLInputElement)?.value || "";
+    const categoryVal =
+      (target.elements.namedItem("category") as HTMLSelectElement)?.value ||
+      "Psychology";
+    const priceVal =
+      (target.elements.namedItem("price") as HTMLInputElement)?.value || "0";
 
     formData.append("title", titleVal.trim());
     formData.append("category", categoryVal);
@@ -973,6 +1099,8 @@ export default function DashboardPage() {
     }
   };
 
+  const isPremiumMember = subscription.plan.toLowerCase().includes("premium");
+
   const renderMainContent = () => {
     if (activeTab === "notes") {
       const currentCategory = selectedCategory
@@ -983,17 +1111,17 @@ export default function DashboardPage() {
         const CategoryIcon = currentCategory.Icon;
         return (
           <section className="animate-fade-in w-full transition-all duration-300">
-            <div className="flex items-center gap-3.5 mb-6">
+            <div className="flex items-center gap-3 mb-5 sm:mb-6">
               <button
                 type="button"
                 aria-label="Back to all courses"
                 onClick={() => setSelectedCategory(null)}
-                className="w-10 h-10 bg-white rounded-xl border border-slate-200 flex items-center justify-center text-slate-700 hover:bg-slate-100 hover:text-slate-950 transition cursor-pointer"
+                className="w-9 h-9 sm:w-10 sm:h-10 bg-white rounded-xl border border-slate-200 flex items-center justify-center text-slate-700 hover:bg-slate-100 hover:text-slate-950 transition cursor-pointer shrink-0"
               >
-                <ArrowLeft size={17} weight="bold" />
+                <ArrowLeft size={16} weight="bold" />
               </button>
-              <div>
-                <h3 className="text-xl md:text-2xl font-bold tracking-tight text-slate-950">
+              <div className="min-w-0">
+                <h3 className="text-lg sm:text-xl md:text-2xl font-bold tracking-tight text-slate-950 leading-tight truncate">
                   {currentCategory.title}
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
@@ -1002,25 +1130,25 @@ export default function DashboardPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5 sm:gap-4">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
               {currentCategory.fields.map((field) => (
                 <button
                   key={field.slug}
                   type="button"
                   onClick={() => router.push(`/notes/${field.slug}`)}
-                  className="bg-white p-5 rounded-2xl text-left border border-slate-200/80 hover:border-blue-400 hover:shadow-md transition-all cursor-pointer group flex flex-col justify-between min-h-[124px]"
+                  className="bg-white p-3.5 sm:p-5 rounded-2xl text-left border border-slate-200/80 hover:border-blue-400 hover:shadow-md active:scale-[0.99] transition-all cursor-pointer group flex flex-col justify-between min-h-[108px] sm:min-h-[124px]"
                 >
                   <div
-                    className={`w-10 h-10 rounded-xl border flex items-center justify-center mb-3.5 group-hover:scale-105 transition-transform ${currentCategory.iconBg} ${currentCategory.iconColor}`}
+                    className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl border flex items-center justify-center mb-3 sm:mb-3.5 group-hover:scale-105 transition-transform ${currentCategory.iconBg} ${currentCategory.iconColor}`}
                   >
-                    <CategoryIcon size={21} weight="duotone" />
+                    <CategoryIcon size={19} weight="duotone" />
                   </div>
-                  <div className="flex items-end justify-between gap-2">
-                    <h4 className="text-sm font-bold text-slate-900 group-hover:text-blue-700 leading-snug">
+                  <div className="flex items-end justify-between gap-1.5">
+                    <h4 className="text-[13px] sm:text-sm font-bold text-slate-900 group-hover:text-blue-700 leading-snug">
                       {field.name}
                     </h4>
                     <ArrowRight
-                      size={14}
+                      size={13}
                       weight="bold"
                       className="text-slate-300 group-hover:text-blue-600 group-hover:translate-x-0.5 transition shrink-0 mb-0.5"
                     />
@@ -1034,35 +1162,36 @@ export default function DashboardPage() {
 
       return (
         <section className="animate-fade-in w-full transition-all duration-300">
-          <div className="mb-6">
-            <h3 className="text-xl md:text-2xl font-bold tracking-tight text-slate-950">
+          <div className="mb-5 sm:mb-6">
+            <h3 className="text-lg sm:text-xl md:text-2xl font-bold tracking-tight text-slate-950">
               Handwritten Notes
             </h3>
-            <p className="text-xs md:text-sm text-slate-500 mt-1">
-              Choose your course or stream to browse unit-wise notes and exam guides
+            <p className="text-xs sm:text-sm text-slate-500 mt-1">
+              Choose your course or stream to browse unit-wise notes and exam
+              guides
             </p>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5 sm:gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
             {/* Direct CSE Shortcut Card */}
             <button
               type="button"
               onClick={() => router.push("/notes/cse")}
-              className="bg-white p-5 rounded-2xl text-left border border-slate-200/80 hover:border-blue-400 hover:shadow-md transition-all cursor-pointer group flex flex-col justify-between min-h-[136px]"
+              className="bg-white p-3.5 sm:p-5 rounded-2xl text-left border border-slate-200/80 hover:border-blue-400 hover:shadow-md active:scale-[0.99] transition-all cursor-pointer group flex flex-col justify-between min-h-[118px] sm:min-h-[136px]"
             >
-              <div className="flex items-center justify-between w-full mb-4">
-                <div className="w-11 h-11 rounded-xl bg-slate-900 text-white flex items-center justify-center group-hover:scale-105 transition-transform">
-                  <Desktop size={22} weight="duotone" />
+              <div className="flex items-center justify-between w-full mb-3 sm:mb-4 gap-1.5">
+                <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl bg-slate-900 text-white flex items-center justify-center group-hover:scale-105 transition-transform shrink-0">
+                  <Desktop size={20} weight="duotone" />
                 </div>
                 <span className="text-[10px] font-semibold bg-blue-50 text-blue-700 px-2 py-0.5 rounded-md">
                   Popular
                 </span>
               </div>
               <div>
-                <h4 className="text-sm font-bold text-slate-950 group-hover:text-blue-700">
+                <h4 className="text-[13px] sm:text-sm font-bold text-slate-950 group-hover:text-blue-700 leading-snug">
                   Computer Science
                 </h4>
-                <p className="text-xs text-slate-500 mt-0.5">
+                <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5 line-clamp-1">
                   Direct CSE semester notes
                 </p>
               </div>
@@ -1076,29 +1205,29 @@ export default function DashboardPage() {
                   key={key}
                   type="button"
                   onClick={() => setSelectedCategory(key)}
-                  className="bg-white p-5 rounded-2xl text-left border border-slate-200/80 hover:border-blue-400 hover:shadow-md transition-all cursor-pointer group flex flex-col justify-between min-h-[136px]"
+                  className="bg-white p-3.5 sm:p-5 rounded-2xl text-left border border-slate-200/80 hover:border-blue-400 hover:shadow-md active:scale-[0.99] transition-all cursor-pointer group flex flex-col justify-between min-h-[118px] sm:min-h-[136px]"
                 >
-                  <div className="flex items-center justify-between w-full mb-4">
+                  <div className="flex items-center justify-between w-full mb-3 sm:mb-4 gap-1.5">
                     <div
-                      className={`w-11 h-11 rounded-xl border flex items-center justify-center group-hover:scale-105 transition-transform ${cat.iconBg} ${cat.iconColor}`}
+                      className={`w-9 h-9 sm:w-11 sm:h-11 rounded-xl border flex items-center justify-center group-hover:scale-105 transition-transform shrink-0 ${cat.iconBg} ${cat.iconColor}`}
                     >
-                      <IconComp size={22} weight="duotone" />
+                      <IconComp size={20} weight="duotone" />
                     </div>
-                    <span className="text-[11px] font-medium text-slate-400 tabular-nums">
+                    <span className="text-[10px] sm:text-[11px] font-medium text-slate-400 tabular-nums shrink-0">
                       {cat.fields.length} branches
                     </span>
                   </div>
-                  <div className="flex items-end justify-between gap-2">
-                    <div>
-                      <h4 className="text-sm font-bold text-slate-950 group-hover:text-blue-700">
+                  <div className="flex items-end justify-between gap-1.5">
+                    <div className="min-w-0">
+                      <h4 className="text-[13px] sm:text-sm font-bold text-slate-950 group-hover:text-blue-700 leading-snug">
                         {cat.label}
                       </h4>
-                      <p className="text-xs text-slate-500 mt-0.5 line-clamp-1">
+                      <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5 line-clamp-1">
                         {cat.title}
                       </p>
                     </div>
                     <ArrowRight
-                      size={14}
+                      size={13}
                       weight="bold"
                       className="text-slate-300 group-hover:text-blue-600 group-hover:translate-x-0.5 transition shrink-0 mb-0.5"
                     />
@@ -1114,12 +1243,12 @@ export default function DashboardPage() {
     if (activeTab === "books") {
       return (
         <section className="animate-fade-in w-full transition-all duration-300">
-          <div className="flex flex-wrap justify-between items-center gap-3 mb-6">
+          <div className="flex flex-wrap justify-between items-center gap-3 mb-5 sm:mb-6">
             <div>
-              <h3 className="text-xl md:text-2xl font-bold tracking-tight text-slate-950">
+              <h3 className="text-lg sm:text-xl md:text-2xl font-bold tracking-tight text-slate-950">
                 Top Books Library
               </h3>
-              <p className="text-xs md:text-sm text-slate-500 font-medium mt-0.5">
+              <p className="text-xs sm:text-sm text-slate-500 font-medium mt-0.5">
                 Tap any book for details, student reviews and free PDF download
               </p>
             </div>
@@ -1127,7 +1256,7 @@ export default function DashboardPage() {
               <button
                 type="button"
                 onClick={() => setShowBookUploadModal(true)}
-                className="bg-blue-600 text-white px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold hover:bg-blue-700 transition inline-flex items-center gap-1.5 cursor-pointer"
+                className="bg-blue-600 text-white px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold hover:bg-blue-700 transition inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Plus size={15} weight="bold" />
                 Upload Book
@@ -1136,7 +1265,7 @@ export default function DashboardPage() {
           </div>
 
           {allBooks.length > 0 ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-3.5 sm:gap-5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-5">
               {allBooks.map((book, idx) => (
                 <div
                   key={book.id || idx}
@@ -1170,6 +1299,7 @@ export default function DashboardPage() {
                   className="group relative aspect-[2/3] w-full rounded-2xl shadow-sm hover:shadow-xl transition-all duration-300 hover:-translate-y-1 border border-slate-200/80 hover:border-blue-300 overflow-hidden bg-slate-100 cursor-pointer"
                 >
                   {book.thumbnail_path ? (
+                    // eslint-disable-next-line @next/next/no-img-element
                     <img
                       src={book.thumbnail_path}
                       alt={book.title}
@@ -1187,7 +1317,7 @@ export default function DashboardPage() {
 
                   {/* Admin Quick Edit / Delete Icons */}
                   {isAdmin && (
-                    <div className="absolute top-2.5 left-2.5 z-20 flex items-center gap-1">
+                    <div className="absolute top-2 left-2 sm:top-2.5 sm:left-2.5 z-20 flex items-center gap-1">
                       <button
                         type="button"
                         title="Edit Book"
@@ -1214,7 +1344,7 @@ export default function DashboardPage() {
                   )}
 
                   {/* FREE Badge */}
-                  <span className="absolute top-2.5 right-2.5 z-10 bg-emerald-600 text-white text-[10px] font-bold tracking-wide px-2 py-0.5 rounded-md shadow-xs">
+                  <span className="absolute top-2 right-2 sm:top-2.5 sm:right-2.5 z-10 bg-emerald-600 text-white text-[10px] font-bold tracking-wide px-2 py-0.5 rounded-md shadow-xs">
                     FREE
                   </span>
 
@@ -1230,7 +1360,7 @@ export default function DashboardPage() {
                   />
 
                   {/* Bottom Title Overlay */}
-                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/25 to-transparent flex flex-col justify-end p-3 sm:p-3.5 pointer-events-none">
+                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/25 to-transparent flex flex-col justify-end p-2.5 sm:p-3.5 pointer-events-none">
                     {book.category && (
                       <span className="bg-white/20 backdrop-blur-md text-white text-[9px] font-semibold px-2 py-0.5 rounded-md w-max mb-1.5 border border-white/25">
                         {book.category}
@@ -1239,7 +1369,7 @@ export default function DashboardPage() {
                     <h4 className="font-bold text-xs sm:text-sm md:text-base leading-tight text-white drop-shadow-sm line-clamp-2">
                       {book.title}
                     </h4>
-                    <span className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-semibold text-blue-200 opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                    <span className="mt-1 sm:mt-1.5 inline-flex items-center gap-1 text-[10px] font-semibold text-blue-200 opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
                       View book &amp; reviews
                       <ArrowRight size={11} weight="bold" />
                     </span>
@@ -1248,7 +1378,7 @@ export default function DashboardPage() {
               ))}
             </div>
           ) : (
-            <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center mt-6">
+            <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-10 sm:p-12 text-center mt-4 sm:mt-6">
               <div className="w-12 h-12 rounded-xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-3">
                 <Books size={24} weight="duotone" />
               </div>
@@ -1269,14 +1399,46 @@ export default function DashboardPage() {
           className="rounded-2xl md:rounded-3xl p-5 sm:p-8 md:p-10 relative overflow-hidden border border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.05)] flex items-center bg-cover bg-center md:bg-right bg-no-repeat h-auto md:min-h-[300px]"
           style={{ backgroundImage: "url('/banner.jpeg')" }}
         >
-          <div className="absolute inset-0 bg-gradient-to-b md:bg-gradient-to-r from-white/95 via-white/88 to-white/35 md:to-transparent" />
-          <div className="z-10 max-w-xl relative w-full mt-1 md:mt-0">
+          <div className="absolute inset-0 bg-gradient-to-b md:bg-gradient-to-r from-white/96 via-white/92 to-white/75 md:via-white/86 md:to-transparent" />
+          <div className="z-10 max-w-xl relative w-full">
+            {/* Subtle Seasonal Offer Pill (Auto-hides for Premium users & after 22 Jan) */}
+            {pricing.isOfferActive && !isPremiumMember && (
+              <button
+                type="button"
+                onClick={() =>
+                  handleCheckout(
+                    "BodhSetu Yearly Premium Plan",
+                    pricing.activePrice,
+                    "premium"
+                  )
+                }
+                className="mb-3 inline-flex max-w-full items-center gap-1.5 sm:gap-2 rounded-full border border-slate-200/90 bg-white/95 px-3 py-1 text-[11px] sm:text-xs font-semibold text-slate-800 shadow-xs transition hover:border-amber-300 hover:bg-amber-50/50 cursor-pointer tabular-nums"
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-amber-500 shrink-0" />
+                <span className="truncate">
+                  {pricing.offerLabel} · {pricing.discountPercent}% Off Yearly
+                  Pass
+                </span>
+                <span className="hidden sm:inline text-slate-400 line-through">
+                  ₹{pricing.basePrice}
+                </span>
+                <span className="font-bold text-slate-950 shrink-0">
+                  ₹{pricing.activePrice}
+                </span>
+                <ArrowRight
+                  size={12}
+                  weight="bold"
+                  className="text-slate-500 shrink-0"
+                />
+              </button>
+            )}
+
             <h1 className="text-2xl sm:text-3xl md:text-4xl font-extrabold text-slate-950 mb-2 md:mb-3 tracking-tight leading-tight">
               {isLoggedIn
                 ? `Welcome back, ${userName.split(" ")[0]}`
                 : "Welcome to BodhSetu"}
             </h1>
-            <p className="text-slate-600 font-medium mb-6 md:mb-7 text-xs sm:text-sm md:text-base max-w-lg leading-relaxed">
+            <p className="text-slate-600 font-medium mb-5 sm:mb-6 md:mb-7 text-xs sm:text-sm md:text-base max-w-lg leading-relaxed">
               Handwritten semester notes, previous year papers, and curated
               books built for college exams and steady growth.
             </p>
@@ -1284,22 +1446,22 @@ export default function DashboardPage() {
             <div className="grid grid-cols-2 gap-2.5 sm:flex sm:flex-wrap sm:gap-3 w-full">
               <button
                 type="button"
-                onClick={() => setActiveTab("notes")}
-                className="bg-slate-900 hover:bg-slate-800 text-white px-4 py-2.5 sm:px-5 sm:py-3 rounded-xl flex items-center justify-center sm:justify-start gap-2.5 shadow-sm transition cursor-pointer"
+                onClick={() => navigateTab("notes")}
+                className="bg-slate-900 hover:bg-slate-800 active:scale-[0.99] text-white px-3.5 py-2.5 sm:px-5 sm:py-3 rounded-xl flex items-center justify-center sm:justify-start gap-2 shadow-sm transition cursor-pointer"
               >
-                <FileText size={18} weight="duotone" className="text-blue-300" />
-                <span className="text-xs sm:text-sm font-semibold">
+                <FileText size={17} weight="duotone" className="text-blue-300 shrink-0" />
+                <span className="text-xs sm:text-sm font-semibold whitespace-nowrap">
                   Browse Notes
                 </span>
               </button>
 
               <button
                 type="button"
-                onClick={() => setActiveTab("books")}
-                className="bg-white/95 hover:bg-white text-slate-800 px-4 py-2.5 sm:px-5 sm:py-3 rounded-xl flex items-center justify-center sm:justify-start gap-2.5 border border-slate-200/90 shadow-xs hover:border-slate-300 transition cursor-pointer"
+                onClick={() => navigateTab("books")}
+                className="bg-white/95 hover:bg-white active:scale-[0.99] text-slate-800 px-3.5 py-2.5 sm:px-5 sm:py-3 rounded-xl flex items-center justify-center sm:justify-start gap-2 border border-slate-200/90 shadow-xs hover:border-slate-300 transition cursor-pointer"
               >
-                <Books size={18} weight="duotone" className="text-blue-600" />
-                <span className="text-xs sm:text-sm font-semibold">
+                <Books size={17} weight="duotone" className="text-blue-600 shrink-0" />
+                <span className="text-xs sm:text-sm font-semibold whitespace-nowrap">
                   Books Library
                 </span>
               </button>
@@ -1309,13 +1471,17 @@ export default function DashboardPage() {
 
         <TrendingBooksSection
           books={allBooks}
-          onShowAllBooks={() => setActiveTab("books")}
+          onShowAllBooks={() => navigateTab("books")}
           onRequireLogin={() => setShowLoginModal(true)}
         />
 
         <PricingAndFooter
           onGetPremium={() =>
-            handleCheckout("BodhSetu Yearly Premium Plan", 499, "premium")
+            handleCheckout(
+              "BodhSetu Yearly Premium Plan",
+              getYearlyPricing().activePrice,
+              "premium"
+            )
           }
           onExploreNotes={() => {
             setActiveTab("notes");
@@ -1328,7 +1494,7 @@ export default function DashboardPage() {
   };
 
   return (
-    <div className="flex h-screen bg-[#F8FAFC] text-slate-900 overflow-hidden relative">
+    <div className="flex h-[100dvh] bg-[#F8FAFC] text-slate-900 overflow-hidden relative">
       {isSidebarOpen && (
         <div
           className="fixed inset-0 bg-slate-950/40 z-30 xl:hidden backdrop-blur-xs transition-opacity"
@@ -1340,7 +1506,7 @@ export default function DashboardPage() {
       <aside
         className={`fixed xl:relative z-40 bg-white border-r border-slate-200/80 flex flex-col h-full flex-shrink-0 transition-transform duration-300 ${
           isSidebarOpen
-            ? "w-72 translate-x-0"
+            ? "w-[82vw] max-w-[288px] xl:w-72 translate-x-0"
             : "w-72 -translate-x-full xl:w-20 xl:translate-x-0"
         }`}
       >
@@ -1361,26 +1527,25 @@ export default function DashboardPage() {
           type="button"
           aria-label="Close sidebar"
           onClick={() => setIsSidebarOpen(false)}
-          className="xl:hidden absolute right-4 top-6 w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center cursor-pointer"
+          className="xl:hidden absolute right-4 top-5 w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center cursor-pointer"
         >
           <X size={18} weight="bold" />
         </button>
 
         {/* Brand Block */}
         <div
-          className={`h-20 flex items-center border-b border-slate-100 ${
-            isSidebarOpen ? "px-6 gap-3" : "justify-center"
+          className={`h-16 md:h-20 flex items-center border-b border-slate-100 ${
+            isSidebarOpen ? "px-5 md:px-6 gap-3" : "justify-center"
           }`}
         >
           <div
-            className="w-10 h-10 rounded-xl overflow-hidden cursor-pointer shrink-0"
+            className="w-9 h-9 md:w-10 md:h-10 rounded-xl overflow-hidden cursor-pointer shrink-0"
             onClick={() => {
-              setActiveTab("dashboard");
-              setSelectedCategory(null);
-              setSelectedField(null);
+              navigateTab("dashboard");
               closeSidebarOnMobile();
             }}
           >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/icon.png"
               alt="BodhSetu"
@@ -1391,13 +1556,11 @@ export default function DashboardPage() {
             <div
               className="overflow-hidden whitespace-nowrap cursor-pointer"
               onClick={() => {
-                setActiveTab("dashboard");
-                setSelectedCategory(null);
-                setSelectedField(null);
+                navigateTab("dashboard");
                 closeSidebarOnMobile();
               }}
             >
-              <h2 className="text-xl font-extrabold text-slate-950 tracking-tight leading-none">
+              <h2 className="text-lg md:text-xl font-extrabold text-slate-950 tracking-tight leading-none">
                 BodhSetu
               </h2>
               <span className="text-[10px] text-slate-500 font-semibold tracking-wider">
@@ -1409,16 +1572,14 @@ export default function DashboardPage() {
 
         {/* Navigation Links */}
         <nav
-          className={`flex-1 py-5 overflow-y-auto space-y-1 scrollbar-hide ${
+          className={`flex-1 py-4 md:py-5 overflow-y-auto space-y-1 scrollbar-hide ${
             isSidebarOpen ? "px-3.5" : "px-2"
           }`}
         >
           <button
             type="button"
             onClick={() => {
-              setActiveTab("dashboard");
-              setSelectedCategory(null);
-              setSelectedField(null);
+              navigateTab("dashboard");
               closeSidebarOnMobile();
             }}
             className={`w-full flex items-center ${
@@ -1544,9 +1705,7 @@ export default function DashboardPage() {
           <button
             type="button"
             onClick={() => {
-              setActiveTab("books");
-              setSelectedCategory(null);
-              setSelectedField(null);
+              navigateTab("books");
               closeSidebarOnMobile();
             }}
             className={`w-full flex items-center ${
@@ -1615,7 +1774,7 @@ export default function DashboardPage() {
       {/* Main Column */}
       <div className="flex-1 flex flex-col h-full overflow-hidden bg-[#F8FAFC] transition-all duration-300">
         {/* Top Bar */}
-        <header className="relative z-30 h-20 bg-white/90 backdrop-blur-md flex items-center justify-between gap-3 px-4 md:px-8 flex-shrink-0 border-b border-slate-200/80">
+        <header className="relative z-30 h-16 md:h-20 bg-white/90 backdrop-blur-md flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-4 md:px-8 flex-shrink-0 border-b border-slate-200/80">
           {/* Left: Mobile Menu + Top Tabs */}
           <div className="flex items-center shrink-0">
             <button
@@ -1625,7 +1784,7 @@ export default function DashboardPage() {
                 setIsSidebarOpen(true);
                 if (window.innerWidth < 1280) setIsRightSidebarOpen(false);
               }}
-              className="xl:hidden w-9 h-9 rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200/80 mr-2.5 flex items-center justify-center transition cursor-pointer"
+              className="xl:hidden w-9 h-9 rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200/80 mr-1.5 sm:mr-2.5 flex items-center justify-center transition cursor-pointer shrink-0"
             >
               <List size={20} weight="bold" />
             </button>
@@ -1633,11 +1792,7 @@ export default function DashboardPage() {
             <div className="hidden lg:flex items-center gap-1 bg-slate-100/80 p-1 rounded-xl border border-slate-200/70">
               <button
                 type="button"
-                onClick={() => {
-                  setActiveTab("dashboard");
-                  setSelectedCategory(null);
-                  setSelectedField(null);
-                }}
+                onClick={() => navigateTab("dashboard")}
                 className={`px-3.5 py-2 rounded-lg font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer ${
                   activeTab === "dashboard"
                     ? "bg-white shadow-xs text-slate-950"
@@ -1655,11 +1810,7 @@ export default function DashboardPage() {
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setActiveTab("notes");
-                  setSelectedCategory(null);
-                  setSelectedField(null);
-                }}
+                onClick={() => navigateTab("notes")}
                 className={`px-3.5 py-2 rounded-lg font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer ${
                   activeTab === "notes"
                     ? "bg-white shadow-xs text-slate-950"
@@ -1677,11 +1828,7 @@ export default function DashboardPage() {
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setActiveTab("books");
-                  setSelectedCategory(null);
-                  setSelectedField(null);
-                }}
+                onClick={() => navigateTab("books")}
                 className={`px-3.5 py-2 rounded-lg font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer ${
                   activeTab === "books"
                     ? "bg-white shadow-xs text-slate-950"
@@ -1701,7 +1848,7 @@ export default function DashboardPage() {
           </div>
 
           {/* Center: Search Bar */}
-          <div className="flex-1 flex justify-center px-1 md:px-6 min-w-0">
+          <div className="flex-1 flex justify-center px-0.5 sm:px-2 md:px-6 min-w-0">
             <GlobalSearchBar onRequireLogin={() => setShowLoginModal(true)} />
           </div>
 
@@ -1711,10 +1858,11 @@ export default function DashboardPage() {
               <button
                 type="button"
                 onClick={() => setIsRightSidebarOpen(!isRightSidebarOpen)}
-                className="flex items-center gap-2.5 cursor-pointer hover:bg-slate-100/80 transition bg-white px-1.5 py-1 md:pr-3 rounded-full border border-slate-200/80"
+                className="flex items-center gap-2 cursor-pointer hover:bg-slate-100/80 transition bg-white p-1 md:pr-3 rounded-full border border-slate-200/80"
               >
                 <div className="w-8 h-8 md:w-9 md:h-9 bg-slate-900 text-white rounded-full flex items-center justify-center font-bold text-sm overflow-hidden">
                   {profileImage ? (
+                    // eslint-disable-next-line @next/next/no-img-element
                     <img
                       src={profileImage}
                       alt="Profile"
@@ -1738,7 +1886,7 @@ export default function DashboardPage() {
               <button
                 type="button"
                 onClick={() => setShowLoginModal(true)}
-                className="px-4 py-2 sm:px-5 sm:py-2.5 bg-slate-900 text-white font-semibold rounded-xl hover:bg-slate-800 transition text-xs sm:text-sm whitespace-nowrap cursor-pointer"
+                className="px-3.5 py-2 sm:px-5 sm:py-2.5 bg-slate-900 text-white font-semibold rounded-xl hover:bg-slate-800 transition text-xs sm:text-sm whitespace-nowrap cursor-pointer"
               >
                 Sign in
               </button>
@@ -1749,7 +1897,7 @@ export default function DashboardPage() {
         {/* Scrollable Content */}
         <main
           ref={mainRef}
-          className={`flex-1 overflow-y-auto p-4 md:p-8 scrollbar-hide transition-all duration-300 ${
+          className={`flex-1 overflow-y-auto px-3.5 pt-4 pb-24 sm:p-5 sm:pb-24 md:p-8 lg:pb-8 scrollbar-hide transition-all duration-300 ${
             isRightSidebarOpen ? "xl:pr-[340px]" : ""
           }`}
         >
@@ -1757,6 +1905,95 @@ export default function DashboardPage() {
             <div className="w-full min-w-0">{renderMainContent()}</div>
           </div>
         </main>
+
+        {/* Mobile / Tablet Bottom App Navigation Bar */}
+        <nav
+          aria-label="Mobile navigation"
+          className="lg:hidden fixed bottom-0 inset-x-0 z-20 bg-white/95 backdrop-blur-md border-t border-slate-200/85 px-1.5 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(15,23,42,0.04)]"
+        >
+          <div className="grid grid-cols-5 gap-1 max-w-lg mx-auto">
+            <button
+              type="button"
+              onClick={() => navigateTab("dashboard")}
+              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[10px] font-semibold transition cursor-pointer ${
+                activeTab === "dashboard"
+                  ? "text-slate-950 bg-slate-100/90"
+                  : "text-slate-500 hover:text-slate-900"
+              }`}
+            >
+              <House
+                size={19}
+                weight={activeTab === "dashboard" ? "fill" : "duotone"}
+                className={
+                  activeTab === "dashboard" ? "text-blue-600" : "text-slate-400"
+                }
+              />
+              <span>Home</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigateTab("notes")}
+              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[10px] font-semibold transition cursor-pointer ${
+                activeTab === "notes"
+                  ? "text-slate-950 bg-slate-100/90"
+                  : "text-slate-500 hover:text-slate-900"
+              }`}
+            >
+              <FileText
+                size={19}
+                weight={activeTab === "notes" ? "fill" : "duotone"}
+                className={
+                  activeTab === "notes" ? "text-blue-600" : "text-slate-400"
+                }
+              />
+              <span>Notes</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigateTab("books")}
+              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[10px] font-semibold transition cursor-pointer ${
+                activeTab === "books"
+                  ? "text-slate-950 bg-slate-100/90"
+                  : "text-slate-500 hover:text-slate-900"
+              }`}
+            >
+              <Books
+                size={19}
+                weight={activeTab === "books" ? "fill" : "duotone"}
+                className={
+                  activeTab === "books" ? "text-blue-600" : "text-slate-400"
+                }
+              />
+              <span>Books</span>
+            </button>
+
+            <Link
+              href="/pyq"
+              className="flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[10px] font-semibold text-slate-500 hover:text-slate-900 transition"
+            >
+              <ClipboardText
+                size={19}
+                weight="duotone"
+                className="text-emerald-600"
+              />
+              <span>PYQ</span>
+            </Link>
+
+            <a
+              href="/topics"
+              className="flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[10px] font-semibold text-slate-500 hover:text-slate-900 transition"
+            >
+              <BookBookmark
+                size={19}
+                weight="duotone"
+                className="text-amber-600"
+              />
+              <span>Topics</span>
+            </a>
+          </div>
+        </nav>
 
         {/* Right Account Sidebar */}
         {isLoggedIn && (
@@ -1769,7 +2006,7 @@ export default function DashboardPage() {
             )}
 
             <aside
-              className={`fixed top-0 right-0 h-full z-50 w-[86%] sm:w-[360px] xl:w-[320px] flex-shrink-0 bg-[#F8FAFC] border-l border-slate-200/80 shadow-2xl xl:shadow-none p-5 sm:p-6 overflow-y-auto scrollbar-hide transition-transform duration-300 flex flex-col gap-4 ${
+              className={`fixed top-0 right-0 h-full z-50 w-[88vw] max-w-[360px] xl:w-[320px] flex-shrink-0 bg-[#F8FAFC] border-l border-slate-200/80 shadow-2xl xl:shadow-none p-5 sm:p-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] overflow-y-auto scrollbar-hide transition-transform duration-300 flex flex-col gap-4 ${
                 isRightSidebarOpen ? "translate-x-0" : "translate-x-full"
               }`}
             >
@@ -1804,6 +2041,7 @@ export default function DashboardPage() {
                     className="w-14 h-14 bg-slate-900 text-white rounded-full flex items-center justify-center text-xl font-bold cursor-pointer relative group flex-shrink-0 overflow-hidden"
                   >
                     {profileImage ? (
+                      // eslint-disable-next-line @next/next/no-img-element
                       <img
                         src={profileImage}
                         alt="Profile"
@@ -1939,7 +2177,11 @@ export default function DashboardPage() {
                     className="w-full bg-slate-900 hover:bg-slate-800 text-white rounded-xl py-3 px-4 flex items-center justify-between transition cursor-pointer"
                   >
                     <span className="flex items-center gap-2 text-xs font-semibold">
-                      <UserCircle size={18} weight="duotone" className="text-blue-300" />
+                      <UserCircle
+                        size={18}
+                        weight="duotone"
+                        className="text-blue-300"
+                      />
                       Open Full Profile
                     </span>
                     <ArrowRight size={14} weight="bold" />
@@ -1980,13 +2222,13 @@ export default function DashboardPage() {
 
       {/* ======= POPUP-BLOCKED FALLBACK BANNER ======= */}
       {resumeBanner && (
-        <div className="fixed bottom-4 right-4 z-50 bg-slate-900 text-white px-4 py-3 rounded-xl shadow-xl border border-slate-800 flex items-center gap-3 text-xs font-semibold max-w-sm">
+        <div className="fixed bottom-20 lg:bottom-4 left-3.5 right-3.5 sm:left-auto sm:right-4 z-50 bg-slate-900 text-white px-4 py-3 rounded-xl shadow-xl border border-slate-800 flex items-center gap-3 text-xs font-semibold sm:max-w-sm">
           <CheckCircle
             size={18}
             weight="duotone"
             className="text-emerald-400 shrink-0"
           />
-          <span className="truncate">Ready: {resumeBanner.title}</span>
+          <span className="truncate flex-1">Ready: {resumeBanner.title}</span>
           <a
             href={resumeBanner.url}
             target="_blank"
@@ -2025,11 +2267,11 @@ export default function DashboardPage() {
       {/* ======= LOGIN MODAL POPUP ======= */}
       {showLoginModal && (
         <div
-          className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-50 flex items-center justify-center p-4"
+          className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-50 flex items-center justify-center p-3.5 sm:p-4"
           onClick={() => setShowLoginModal(false)}
         >
           <div
-            className="bg-white p-6 md:p-7 rounded-2xl border border-slate-200 shadow-2xl max-w-sm w-full relative"
+            className="bg-white p-5 sm:p-6 md:p-7 rounded-2xl border border-slate-200 shadow-2xl max-w-sm w-full relative"
             onClick={(e) => e.stopPropagation()}
           >
             <button
@@ -2063,6 +2305,7 @@ export default function DashboardPage() {
                 }}
                 className="w-full flex items-center justify-center gap-3 border border-slate-200 p-3 rounded-xl hover:bg-slate-50 font-semibold text-sm text-slate-800 transition cursor-pointer"
               >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src="https://www.svgrepo.com/show/475656/google-color.svg"
                   className="w-5 h-5"
@@ -2079,6 +2322,7 @@ export default function DashboardPage() {
                 }}
                 className="w-full flex items-center justify-center gap-3 bg-[#1877F2] text-white p-3 rounded-xl hover:bg-[#166fe5] font-semibold text-sm transition cursor-pointer"
               >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src="https://www.svgrepo.com/show/475647/facebook-color.svg"
                   className="w-5 h-5 filter brightness-0 invert"
@@ -2094,11 +2338,11 @@ export default function DashboardPage() {
       {/* ======= ADMIN BOOK UPLOAD MODAL ======= */}
       {isAdmin && showBookUploadModal && (
         <div
-          className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-50 flex items-center justify-center p-4"
+          className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-50 flex items-center justify-center p-3.5 sm:p-4"
           onClick={() => !isUploading && setShowBookUploadModal(false)}
         >
           <div
-            className="bg-white p-6 md:p-7 rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full relative max-h-[90vh] overflow-y-auto"
+            className="bg-white p-5 sm:p-6 md:p-7 rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full relative max-h-[90dvh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <button
@@ -2127,8 +2371,8 @@ export default function DashboardPage() {
                   className="w-full border border-slate-200 rounded-xl p-2.5 outline-none focus:border-blue-600 text-sm font-medium text-slate-900"
                 />
               </div>
-              <div className="flex gap-3">
-                <div className="flex-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Category
                   </label>
@@ -2144,7 +2388,7 @@ export default function DashboardPage() {
                     ))}
                   </select>
                 </div>
-                <div className="flex-1">
+                <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Price (₹)
                   </label>
@@ -2172,8 +2416,8 @@ export default function DashboardPage() {
                 />
               </div>
 
-              <div className="flex gap-3">
-                <div className="flex-1 border-2 border-dashed border-slate-200 rounded-xl p-4 text-center hover:border-blue-400 hover:bg-blue-50/30 transition">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="border-2 border-dashed border-slate-200 rounded-xl p-3.5 sm:p-4 text-center hover:border-blue-400 hover:bg-blue-50/30 transition">
                   <input
                     type="file"
                     accept="image/*"
@@ -2187,13 +2431,17 @@ export default function DashboardPage() {
                     htmlFor="thumbUpload"
                     className="cursor-pointer flex flex-col items-center gap-1.5"
                   >
-                    <ImageIcon size={22} weight="duotone" className="text-blue-600" />
+                    <ImageIcon
+                      size={22}
+                      weight="duotone"
+                      className="text-blue-600"
+                    />
                     <span className="text-[11px] font-semibold text-slate-700 line-clamp-1">
                       {bookThumbnailFile ? bookThumbnailFile.name : "Cover Image"}
                     </span>
                   </label>
                 </div>
-                <div className="flex-1 border-2 border-dashed border-slate-200 rounded-xl p-4 text-center hover:border-blue-400 hover:bg-blue-50/30 transition">
+                <div className="border-2 border-dashed border-slate-200 rounded-xl p-3.5 sm:p-4 text-center hover:border-blue-400 hover:bg-blue-50/30 transition">
                   <input
                     type="file"
                     accept="application/pdf"
@@ -2207,7 +2455,11 @@ export default function DashboardPage() {
                     htmlFor="bookPdfUpload"
                     className="cursor-pointer flex flex-col items-center gap-1.5"
                   >
-                    <UploadSimple size={22} weight="duotone" className="text-blue-600" />
+                    <UploadSimple
+                      size={22}
+                      weight="duotone"
+                      className="text-blue-600"
+                    />
                     <span className="text-[11px] font-semibold text-slate-700 line-clamp-1">
                       {bookUploadFile ? bookUploadFile.name : "Book PDF"}
                     </span>
@@ -2230,11 +2482,11 @@ export default function DashboardPage() {
       {/* ======= ADMIN BOOK EDIT MODAL ======= */}
       {isAdmin && editingBook && (
         <div
-          className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-50 flex items-center justify-center p-4"
+          className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-50 flex items-center justify-center p-3.5 sm:p-4"
           onClick={() => !isUpdatingBook && setEditingBook(null)}
         >
           <div
-            className="bg-white p-6 md:p-7 rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full relative max-h-[90vh] overflow-y-auto"
+            className="bg-white p-5 sm:p-6 md:p-7 rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full relative max-h-[90dvh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <button
@@ -2298,8 +2550,8 @@ export default function DashboardPage() {
                 />
               </div>
 
-              <div className="flex gap-3">
-                <div className="flex-1 border-2 border-dashed border-slate-200 rounded-xl p-4 text-center hover:border-blue-400 hover:bg-blue-50/30 transition">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="border-2 border-dashed border-slate-200 rounded-xl p-3.5 sm:p-4 text-center hover:border-blue-400 hover:bg-blue-50/30 transition">
                   <input
                     type="file"
                     accept="image/*"
@@ -2313,7 +2565,11 @@ export default function DashboardPage() {
                     htmlFor="editThumbUpload"
                     className="cursor-pointer flex flex-col items-center gap-1.5"
                   >
-                    <ImageIcon size={22} weight="duotone" className="text-blue-600" />
+                    <ImageIcon
+                      size={22}
+                      weight="duotone"
+                      className="text-blue-600"
+                    />
                     <span className="text-[11px] font-semibold text-slate-700 line-clamp-1">
                       {editBookThumbFile
                         ? editBookThumbFile.name
@@ -2321,7 +2577,7 @@ export default function DashboardPage() {
                     </span>
                   </label>
                 </div>
-                <div className="flex-1 border-2 border-dashed border-slate-200 rounded-xl p-4 text-center hover:border-blue-400 hover:bg-blue-50/30 transition">
+                <div className="border-2 border-dashed border-slate-200 rounded-xl p-3.5 sm:p-4 text-center hover:border-blue-400 hover:bg-blue-50/30 transition">
                   <input
                     type="file"
                     accept="application/pdf"
@@ -2335,7 +2591,11 @@ export default function DashboardPage() {
                     htmlFor="editPdfUpload"
                     className="cursor-pointer flex flex-col items-center gap-1.5"
                   >
-                    <UploadSimple size={22} weight="duotone" className="text-blue-600" />
+                    <UploadSimple
+                      size={22}
+                      weight="duotone"
+                      className="text-blue-600"
+                    />
                     <span className="text-[11px] font-semibold text-slate-700 line-clamp-1">
                       {editBookPdfFile
                         ? editBookPdfFile.name
@@ -2370,11 +2630,11 @@ export default function DashboardPage() {
       {/* ======= IN-APP DELETE BOOK CONFIRMATION MODAL ======= */}
       {isAdmin && deleteBookTarget && (
         <div
-          className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-50 flex items-center justify-center p-4"
+          className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-50 flex items-center justify-center p-3.5 sm:p-4"
           onClick={() => !isDeletingBook && setDeleteBookTarget(null)}
         >
           <div
-            className="bg-white p-6 rounded-2xl border border-slate-200 shadow-2xl max-w-sm w-full space-y-4"
+            className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 shadow-2xl max-w-sm w-full space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="w-11 h-11 rounded-xl bg-red-50 text-red-600 border border-red-100 flex items-center justify-center">
