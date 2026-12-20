@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   ArrowUpRight,
@@ -351,7 +351,9 @@ export default function AdminTopicsPanel({
 }: AdminTopicsPanelProps) {
   const [subTab, setSubTab] = useState<TopicsSubTab>("queue");
   const [loading, setLoading] = useState(true);
+  const [justSynced, setJustSynced] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [reviewQueue, setReviewQueue] = useState<TopicArticleRow[]>([]);
   const [allGuides, setAllGuides] = useState<TopicArticleRow[]>([]);
@@ -363,6 +365,7 @@ export default function AdminTopicsPanel({
   const [inspectLoading, setInspectLoading] = useState(false);
   const [reviewNote, setReviewNote] = useState("");
   const [reviewBusy, setReviewBusy] = useState(false);
+  const [reviewBusyId, setReviewBusyId] = useState<number | null>(null);
 
   // Guides Manager Filter & Actions
   const [guideQuery, setGuideQuery] = useState("");
@@ -388,7 +391,13 @@ export default function AdminTopicsPanel({
   const [copiedLedgerId, setCopiedLedgerId] = useState<number | null>(null);
   const [settlingLedgerId, setSettlingLedgerId] = useState<number | null>(null);
 
-  // Dual-token secure fetch: uses Admin Console token first; falls back to same-origin Google Admin OAuth token if Topics API expects OAuth JWT
+  useEffect(() => {
+    return () => {
+      if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+    };
+  }, []);
+
+  // Dual-token secure fetch
   const topicsFetch = useCallback(
     async (path: string, init: RequestInit = {}) => {
       const makeRequest = (tok: string) => {
@@ -422,74 +431,83 @@ export default function AdminTopicsPanel({
     [apiBase, adminToken]
   );
 
-  const loadTopicsDesk = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [queueRes, allRes, creatorsRes, payoutsRes] = await Promise.all([
-        topicsFetch("/api/admin/articles/review-queue"),
-        topicsFetch("/api/admin/articles/all?limit=150"),
-        topicsFetch("/api/admin/creators/list"),
-        topicsFetch("/api/admin/payouts/pending"),
-      ]);
+  const loadTopicsDesk = useCallback(
+    async (manual = false) => {
+      setLoading(true);
+      try {
+        const [queueRes, allRes, creatorsRes, payoutsRes] = await Promise.all([
+          topicsFetch("/api/admin/articles/review-queue"),
+          topicsFetch("/api/admin/articles/all?limit=150"),
+          topicsFetch("/api/admin/creators/list"),
+          topicsFetch("/api/admin/payouts/pending"),
+        ]);
 
-      if (
-        queueRes.status === 401 ||
-        queueRes.status === 403 ||
-        allRes.status === 401 ||
-        allRes.status === 403
-      ) {
-        setAuthNotice(
-          "Topics API abhi Google Admin OAuth session verify kar raha hai. Ek baar bodhsetu.in par apne Admin Gmail se Google Sign-In karein (ya backend creators.py mein staff admin token allow karein), phir Refresh dabayein."
-        );
-        return;
-      }
-
-      setAuthNotice(null);
-
-      const [queueData, allData, creatorsData, payoutsData] = await Promise.all([
-        queueRes.ok ? queueRes.json().catch(() => null) : Promise.resolve(null),
-        allRes.ok ? allRes.json().catch(() => null) : Promise.resolve(null),
-        creatorsRes.ok ? creatorsRes.json().catch(() => null) : Promise.resolve(null),
-        payoutsRes.ok ? payoutsRes.json().catch(() => null) : Promise.resolve(null),
-      ]);
-
-      const nextQueue: TopicArticleRow[] = queueData?.queue || [];
-      const nextAll: TopicArticleRow[] = allData?.articles || [];
-      const nextCreators: AdminCreatorRow[] = creatorsData?.creators || [];
-      const nextPayouts: AdminPendingPayout[] = payoutsData?.pending_payouts || [];
-
-      setReviewQueue(nextQueue);
-      setAllGuides(nextAll);
-      setCreators(nextCreators);
-      setPendingPayouts(nextPayouts);
-
-      setSelectedGuide((prev) => {
-        if (prev) {
-          const stillInQueue = nextQueue.find((g) => g.id === prev.id);
-          if (stillInQueue) return stillInQueue;
+        if (
+          queueRes.status === 401 ||
+          queueRes.status === 403 ||
+          allRes.status === 401 ||
+          allRes.status === 403
+        ) {
+          setAuthNotice(
+            "Topics API abhi Google Admin OAuth session verify kar raha hai. Backend latest deploy check karein ya ek baar Admin Gmail se sign-in karke Sync dabayein."
+          );
+          return;
         }
-        return nextQueue[0] || null;
-      });
 
-      onStatsChange?.({
-        pending: nextQueue.length,
-        published: nextAll.filter((a) => a.status === "published").length,
-        total: nextAll.length,
-        creators: nextCreators.length,
-        pendingPayoutInr: nextPayouts.reduce(
-          (acc, p) => acc + (Number(p.creator_share_70_inr) || 0),
-          0
-        ),
-      });
-    } catch {
-      toast.error("BodhSetu Topics data load nahi ho paya.");
-    } finally {
-      setLoading(false);
-    }
-  }, [topicsFetch, onStatsChange]);
+        setAuthNotice(null);
+
+        const [queueData, allData, creatorsData, payoutsData] = await Promise.all([
+          queueRes.ok ? queueRes.json().catch(() => null) : Promise.resolve(null),
+          allRes.ok ? allRes.json().catch(() => null) : Promise.resolve(null),
+          creatorsRes.ok ? creatorsRes.json().catch(() => null) : Promise.resolve(null),
+          payoutsRes.ok ? payoutsRes.json().catch(() => null) : Promise.resolve(null),
+        ]);
+
+        const nextQueue: TopicArticleRow[] = queueData?.queue || [];
+        const nextAll: TopicArticleRow[] = allData?.articles || [];
+        const nextCreators: AdminCreatorRow[] = creatorsData?.creators || [];
+        const nextPayouts: AdminPendingPayout[] = payoutsData?.pending_payouts || [];
+
+        setReviewQueue(nextQueue);
+        setAllGuides(nextAll);
+        setCreators(nextCreators);
+        setPendingPayouts(nextPayouts);
+
+        setSelectedGuide((prev) => {
+          if (prev) {
+            const stillInQueue = nextQueue.find((g) => g.id === prev.id);
+            if (stillInQueue) return stillInQueue;
+          }
+          return nextQueue[0] || null;
+        });
+
+        onStatsChange?.({
+          pending: nextQueue.length,
+          published: nextAll.filter((a) => a.status === "published").length,
+          total: nextAll.length,
+          creators: nextCreators.length,
+          pendingPayoutInr: nextPayouts.reduce(
+            (acc, p) => acc + (Number(p.creator_share_70_inr) || 0),
+            0
+          ),
+        });
+
+        if (manual) {
+          setJustSynced(true);
+          if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+          syncTimerRef.current = setTimeout(() => setJustSynced(false), 1800);
+        }
+      } catch {
+        toast.error("BodhSetu Topics data load nahi ho paya.");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [topicsFetch, onStatsChange]
+  );
 
   useEffect(() => {
-    loadTopicsDesk();
+    loadTopicsDesk(false);
   }, [loadTopicsDesk]);
 
   const handleInspectGuide = async (guide: TopicArticleRow) => {
@@ -524,6 +542,7 @@ export default function AdminTopicsPanel({
     }
 
     setReviewBusy(true);
+    setReviewBusyId(articleId);
     try {
       const res = await topicsFetch(`/api/admin/articles/${articleId}/review`, {
         method: "POST",
@@ -541,11 +560,12 @@ export default function AdminTopicsPanel({
           ? "Guide approved & published live."
           : data?.message || "Editorial decision saved."
       );
-      await loadTopicsDesk();
+      await loadTopicsDesk(false);
     } catch {
       toast.error("Network error while saving editorial decision.");
     } finally {
       setReviewBusy(false);
+      setReviewBusyId(null);
     }
   };
 
@@ -566,7 +586,7 @@ export default function AdminTopicsPanel({
         return;
       }
       toast.success(data?.message || `Guide updated to ${status}.`);
-      await loadTopicsDesk();
+      await loadTopicsDesk(false);
     } catch {
       toast.error("Network error updating guide status.");
     } finally {
@@ -588,7 +608,7 @@ export default function AdminTopicsPanel({
       setConfirmDeleteGuideId(null);
       if (selectedGuide?.id === articleId) setSelectedGuide(null);
       toast.success("Guide permanently deleted.");
-      await loadTopicsDesk();
+      await loadTopicsDesk(false);
     } catch {
       toast.error("Network error deleting guide.");
     } finally {
@@ -625,7 +645,7 @@ export default function AdminTopicsPanel({
       setInviteName("");
       setInviteHandle("");
       toast.success(data?.message || "Creator enrolled successfully.");
-      await loadTopicsDesk();
+      await loadTopicsDesk(false);
     } catch {
       toast.error("Network error while inviting creator.");
     } finally {
@@ -650,7 +670,7 @@ export default function AdminTopicsPanel({
         return;
       }
       toast.success(data?.message || "Creator status updated.");
-      await loadTopicsDesk();
+      await loadTopicsDesk(false);
     } catch {
       toast.error("Network error updating creator.");
     } finally {
@@ -685,7 +705,7 @@ export default function AdminTopicsPanel({
       toast.success(
         `${data.month_key} computed: Effective RPM ₹${data.effective_rpm} across ${data.total_verified_views} verified reads.`
       );
-      await loadTopicsDesk();
+      await loadTopicsDesk(false);
     } catch {
       toast.error("Network error computing 70% pool.");
     } finally {
@@ -697,7 +717,7 @@ export default function AdminTopicsPanel({
     try {
       await navigator.clipboard.writeText(upi);
       setCopiedLedgerId(ledgerId);
-      setTimeout(() => setCopiedLedgerId(null), 1600);
+      setTimeout(() => setCopiedLedgerId(null), 1700);
     } catch {
       toast.error("Could not copy UPI ID.");
     }
@@ -723,7 +743,7 @@ export default function AdminTopicsPanel({
         return;
       }
       toast.success(`Payout marked paid with UTR ${utr}.`);
-      await loadTopicsDesk();
+      await loadTopicsDesk(false);
     } catch {
       toast.error("Network error settling payout.");
     } finally {
@@ -776,12 +796,13 @@ export default function AdminTopicsPanel({
   const headingCls = isDark ? "text-zinc-50" : "text-[#141413]";
   const subTextCls = isDark ? "text-zinc-400" : "text-[#6B6B66]";
   const inputCls = isDark
-    ? "bg-[#0D0F12] border-[#262A32] text-zinc-100 placeholder:text-zinc-500 focus:border-teal-500"
-    : "bg-[#FAFAF8] border-[#E4E4E0] text-[#141413] placeholder:text-[#9A9A93] focus:border-[#00796B] focus:bg-white";
+    ? "bg-[#0D0F12] border-[#262A32] text-zinc-100 placeholder:text-zinc-500 focus:border-teal-500 focus:ring-2 focus:ring-teal-500/15"
+    : "bg-[#FAFAF8] border-[#E4E4E0] text-[#141413] placeholder:text-[#9A9A93] focus:border-[#00796B] focus:bg-white focus:ring-2 focus:ring-teal-600/10";
   const dividerCls = isDark ? "divide-[#22252B]" : "divide-[#EFEFEC]";
+  const shimmerCls = isDark ? "bs-shimmer-dark" : "bs-shimmer-light";
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 bs-fade-up">
       {/* Header Row */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
@@ -796,41 +817,58 @@ export default function AdminTopicsPanel({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={loadTopicsDesk}
+            onClick={() => loadTopicsDesk(true)}
             disabled={loading}
-            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition cursor-pointer ${
-              isDark
+            className={`bs-press inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${
+              justSynced
+                ? isDark
+                  ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-300"
+                  : "bg-emerald-50 border-emerald-200 text-emerald-800"
+                : isDark
                 ? "bg-[#14171C] hover:bg-[#1B1F26] border-[#22252B] text-zinc-200"
                 : "bg-white hover:bg-[#F2F2EE] border-[#E4E4E0] text-[#141413]"
             }`}
           >
-            <ArrowsClockwise
-              size={14}
-              weight="bold"
-              className={loading ? "animate-spin" : ""}
-            />
-            Sync
+            {justSynced ? (
+              <>
+                <Check size={14} weight="bold" className="bs-pop-tick" />
+                <span>Synced</span>
+              </>
+            ) : (
+              <>
+                <ArrowsClockwise
+                  size={14}
+                  weight="bold"
+                  className={loading ? "animate-spin" : ""}
+                />
+                <span>Sync</span>
+              </>
+            )}
           </button>
 
           <a
             href="/topics"
             target="_blank"
             rel="noopener noreferrer"
-            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition ${
+            className={`group bs-press inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold ${
               isDark
                 ? "bg-[#14171C] hover:bg-[#1B1F26] border-[#22252B] text-zinc-200"
                 : "bg-white hover:bg-[#F2F2EE] border-[#E4E4E0] text-[#141413]"
             }`}
           >
             <span>Open Topics Site</span>
-            <ArrowUpRight size={13} weight="bold" />
+            <ArrowUpRight
+              size={13}
+              weight="bold"
+              className="transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
+            />
           </a>
 
           <a
             href="/topics/creator-studio"
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#00796B] hover:bg-[#00695C] text-white text-xs font-semibold transition"
+            className="bs-press inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#00796B] hover:bg-[#00695C] text-white text-xs font-semibold"
           >
             <Plus size={14} weight="bold" />
             <span>New Guide</span>
@@ -838,10 +876,10 @@ export default function AdminTopicsPanel({
         </div>
       </div>
 
-      {/* Auth Compatibility Notice (If Topics API needs Google OAuth session) */}
+      {/* Auth Compatibility Notice */}
       {authNotice && (
         <div
-          className={`rounded-2xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
+          className={`bs-fade-up rounded-2xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
             isDark
               ? "bg-amber-500/10 border-amber-500/25 text-amber-200"
               : "bg-amber-50 border-amber-200 text-amber-950"
@@ -859,7 +897,7 @@ export default function AdminTopicsPanel({
             href="/topics/creator-studio"
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-semibold shrink-0"
+            className="bs-press inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-semibold shrink-0"
           >
             <span>Open Creator Studio</span>
             <ArrowUpRight size={13} weight="bold" />
@@ -867,7 +905,7 @@ export default function AdminTopicsPanel({
         </div>
       )}
 
-      {/* 4-Column Hairline KPI Strip */}
+      {/* 4-Column Hairline KPI Strip with Shimmer Loader */}
       <div
         className={`grid grid-cols-2 xl:grid-cols-4 gap-px rounded-2xl border overflow-hidden ${
           isDark
@@ -878,22 +916,26 @@ export default function AdminTopicsPanel({
         <button
           type="button"
           onClick={() => setSubTab("queue")}
-          className={`p-4 sm:p-5 text-left transition cursor-pointer ${
-            isDark ? "bg-[#14171C] hover:bg-[#181C22]" : "bg-white hover:bg-[#FAFAF8]"
+          className={`bs-press p-4 sm:p-5 text-left cursor-pointer ${
+            isDark ? "bg-[#14171C] hover:bg-[#191E26]" : "bg-white hover:bg-[#FAFAF8]"
           }`}
         >
           <p className={`text-xs font-semibold ${subTextCls}`}>Pending Review</p>
-          <p
-            className={`text-2xl sm:text-3xl font-bold tabular-nums mt-1 ${
-              reviewQueue.length > 0
-                ? isDark
-                  ? "text-amber-400"
-                  : "text-amber-700"
-                : headingCls
-            }`}
-          >
-            {loading ? "—" : reviewQueue.length}
-          </p>
+          {loading ? (
+            <div className={`h-8 w-14 rounded-lg mt-1.5 ${shimmerCls}`} />
+          ) : (
+            <p
+              className={`text-2xl sm:text-3xl font-bold tabular-nums mt-1 ${
+                reviewQueue.length > 0
+                  ? isDark
+                    ? "text-amber-400"
+                    : "text-amber-700"
+                  : headingCls
+              }`}
+            >
+              {reviewQueue.length}
+            </p>
+          )}
           <p className={`text-[11px] mt-1.5 ${subTextCls}`}>
             {reviewQueue.length > 0 ? "Needs editorial check" : "Queue is clear"}
           </p>
@@ -902,14 +944,18 @@ export default function AdminTopicsPanel({
         <button
           type="button"
           onClick={() => setSubTab("guides")}
-          className={`p-4 sm:p-5 text-left transition cursor-pointer ${
-            isDark ? "bg-[#14171C] hover:bg-[#181C22]" : "bg-white hover:bg-[#FAFAF8]"
+          className={`bs-press p-4 sm:p-5 text-left cursor-pointer ${
+            isDark ? "bg-[#14171C] hover:bg-[#191E26]" : "bg-white hover:bg-[#FAFAF8]"
           }`}
         >
           <p className={`text-xs font-semibold ${subTextCls}`}>Published Guides</p>
-          <p className={`text-2xl sm:text-3xl font-bold tabular-nums mt-1 ${headingCls}`}>
-            {loading ? "—" : publishedGuidesCount}
-          </p>
+          {loading ? (
+            <div className={`h-8 w-16 rounded-lg mt-1.5 ${shimmerCls}`} />
+          ) : (
+            <p className={`text-2xl sm:text-3xl font-bold tabular-nums mt-1 ${headingCls}`}>
+              {publishedGuidesCount}
+            </p>
+          )}
           <p className={`text-[11px] mt-1.5 ${subTextCls}`}>
             {allGuides.length} total guides across units
           </p>
@@ -917,9 +963,13 @@ export default function AdminTopicsPanel({
 
         <div className={`p-4 sm:p-5 ${isDark ? "bg-[#14171C]" : "bg-white"}`}>
           <p className={`text-xs font-semibold ${subTextCls}`}>Verified Reads</p>
-          <p className={`text-2xl sm:text-3xl font-bold tabular-nums mt-1 ${headingCls}`}>
-            {loading ? "—" : totalVerifiedReads.toLocaleString("en-IN")}
-          </p>
+          {loading ? (
+            <div className={`h-8 w-20 rounded-lg mt-1.5 ${shimmerCls}`} />
+          ) : (
+            <p className={`text-2xl sm:text-3xl font-bold tabular-nums mt-1 ${headingCls}`}>
+              {totalVerifiedReads.toLocaleString("en-IN")}
+            </p>
+          )}
           <p className={`text-[11px] mt-1.5 ${isDark ? "text-teal-400" : "text-[#00796B]"}`}>
             {creators.length} enrolled educators
           </p>
@@ -928,18 +978,22 @@ export default function AdminTopicsPanel({
         <button
           type="button"
           onClick={() => setSubTab("payouts")}
-          className={`p-4 sm:p-5 text-left transition cursor-pointer ${
-            isDark ? "bg-[#14171C] hover:bg-[#181C22]" : "bg-white hover:bg-[#FAFAF8]"
+          className={`bs-press p-4 sm:p-5 text-left cursor-pointer ${
+            isDark ? "bg-[#14171C] hover:bg-[#191E26]" : "bg-white hover:bg-[#FAFAF8]"
           }`}
         >
           <p className={`text-xs font-semibold ${subTextCls}`}>Pending 70% Pool</p>
-          <p
-            className={`text-2xl sm:text-3xl font-bold tabular-nums mt-1 ${
-              isDark ? "text-emerald-400" : "text-emerald-700"
-            }`}
-          >
-            {loading ? "—" : `₹${totalPendingPoolInr.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`}
-          </p>
+          {loading ? (
+            <div className={`h-8 w-24 rounded-lg mt-1.5 ${shimmerCls}`} />
+          ) : (
+            <p
+              className={`text-2xl sm:text-3xl font-bold tabular-nums mt-1 ${
+                isDark ? "text-emerald-400" : "text-emerald-700"
+              }`}
+            >
+              ₹{totalPendingPoolInr.toLocaleString("en-IN", { maximumFractionDigits: 0 })}
+            </p>
+          )}
           <p className={`text-[11px] mt-1.5 ${subTextCls}`}>
             {pendingPayouts.length} UPI settlement{pendingPayouts.length === 1 ? "" : "s"}
           </p>
@@ -954,7 +1008,12 @@ export default function AdminTopicsPanel({
       >
         {(
           [
-            { id: "queue", label: "Review Queue", count: reviewQueue.length, amber: reviewQueue.length > 0 },
+            {
+              id: "queue",
+              label: "Review Queue",
+              count: reviewQueue.length,
+              amber: reviewQueue.length > 0,
+            },
             { id: "guides", label: "All Guides", count: allGuides.length },
             { id: "creators", label: "Creators", count: creators.length },
             { id: "payouts", label: "AdSense & UPI", count: pendingPayouts.length },
@@ -966,7 +1025,7 @@ export default function AdminTopicsPanel({
               key={tab.id}
               type="button"
               onClick={() => setSubTab(tab.id)}
-              className={`relative inline-flex items-center gap-2 px-4 py-3 text-xs font-semibold whitespace-nowrap transition cursor-pointer border-b-2 -mb-px ${
+              className={`bs-press relative inline-flex items-center gap-2 px-4 py-3 text-xs font-semibold whitespace-nowrap cursor-pointer border-b-2 -mb-px ${
                 active
                   ? isDark
                     ? "border-teal-400 text-zinc-50"
@@ -978,7 +1037,7 @@ export default function AdminTopicsPanel({
             >
               <span>{tab.label}</span>
               <span
-                className={`text-[10px] px-1.5 py-0.5 rounded-md tabular-nums ${
+                className={`text-[10px] px-1.5 py-0.5 rounded-md tabular-nums transition-colors ${
                   "amber" in tab && tab.amber
                     ? isDark
                       ? "bg-amber-500/20 text-amber-300"
@@ -1001,7 +1060,10 @@ export default function AdminTopicsPanel({
 
       {/* ===================== SUB-TAB 1: REVIEW QUEUE + QUICK INSPECT ===================== */}
       {subTab === "queue" && (
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+        <div
+          key="subtab-queue"
+          className="bs-fade-up grid grid-cols-1 xl:grid-cols-12 gap-5 items-start"
+        >
           {/* Left Column: Pending Submissions */}
           <div className={`xl:col-span-7 rounded-2xl border overflow-hidden ${cardCls}`}>
             <div
@@ -1013,11 +1075,27 @@ export default function AdminTopicsPanel({
                 Pending Submissions ({reviewQueue.length})
               </h3>
               <span className={`text-[11px] ${subTextCls}`}>
-                Select a guide to inspect
+                Click any guide to inspect
               </span>
             </div>
 
-            {reviewQueue.length === 0 ? (
+            {loading ? (
+              <div className="p-4 sm:px-5 space-y-3">
+                {[0, 1, 2].map((i) => (
+                  <div
+                    key={i}
+                    className={`rounded-xl border p-4 space-y-2.5 ${subtleSurfaceCls}`}
+                  >
+                    <div className={`h-4 w-2/3 rounded ${shimmerCls}`} />
+                    <div className={`h-3 w-1/2 rounded ${shimmerCls}`} />
+                    <div className="flex gap-2 pt-1">
+                      <div className={`h-5 w-20 rounded-md ${shimmerCls}`} />
+                      <div className={`h-5 w-24 rounded-md ${shimmerCls}`} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : reviewQueue.length === 0 ? (
               <div className="p-10 text-center">
                 <CheckCircle
                   size={28}
@@ -1035,20 +1113,31 @@ export default function AdminTopicsPanel({
               <div className={`divide-y ${dividerCls}`}>
                 {reviewQueue.map((item) => {
                   const isSelected = selectedGuide?.id === item.id;
+                  const isPublishingThis = reviewBusy && reviewBusyId === item.id;
                   return (
                     <div
                       key={item.id}
                       onClick={() => handleInspectGuide(item)}
-                      className={`p-4 sm:px-5 transition cursor-pointer ${
+                      className={`relative p-4 sm:px-5 transition-colors duration-150 cursor-pointer ${
                         isSelected
                           ? isDark
                             ? "bg-teal-500/10"
-                            : "bg-teal-50/50"
+                            : "bg-teal-50/55"
                           : isDark
                           ? "hover:bg-[#191D24]"
                           : "hover:bg-[#FAFAF8]"
                       }`}
                     >
+                      {/* Active Left Indicator Rail */}
+                      <span
+                        aria-hidden="true"
+                        className={`absolute left-0 top-2.5 bottom-2.5 w-[3px] rounded-r-full transition-all duration-200 ${
+                          isSelected
+                            ? "bg-teal-500 opacity-100"
+                            : "bg-transparent opacity-0"
+                        }`}
+                      />
+
                       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                         <div className="min-w-0">
                           <h4 className={`text-sm font-bold leading-snug ${headingCls}`}>
@@ -1092,7 +1181,7 @@ export default function AdminTopicsPanel({
                             href="/topics/creator-studio"
                             target="_blank"
                             rel="noopener noreferrer"
-                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition ${
+                            className={`bs-press inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold ${
                               isDark
                                 ? "bg-[#0D0F12] hover:bg-[#1D2129] border-[#262A32] text-zinc-200"
                                 : "bg-white hover:bg-[#F2F2EE] border-[#E4E4E0] text-[#141413]"
@@ -1105,10 +1194,14 @@ export default function AdminTopicsPanel({
                             type="button"
                             disabled={reviewBusy}
                             onClick={() => handleReviewDecision(item.id, "approve")}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#00796B] hover:bg-[#00695C] text-white text-[11px] font-semibold transition cursor-pointer disabled:opacity-50"
+                            className="bs-press inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#00796B] hover:bg-[#00695C] text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
                           >
-                            <Check size={12} weight="bold" />
-                            Publish
+                            {isPublishingThis ? (
+                              <ArrowsClockwise size={12} weight="bold" className="animate-spin" />
+                            ) : (
+                              <Check size={12} weight="bold" />
+                            )}
+                            {isPublishingThis ? "Publishing..." : "Publish"}
                           </button>
                         </div>
                       </div>
@@ -1134,7 +1227,7 @@ export default function AdminTopicsPanel({
                   type="button"
                   onClick={() => setSelectedGuide(null)}
                   aria-label="Clear selection"
-                  className={`p-1 rounded-lg cursor-pointer ${subTextCls}`}
+                  className={`bs-press p-1 rounded-lg cursor-pointer ${subTextCls}`}
                 >
                   <X size={14} weight="bold" />
                 </button>
@@ -1142,7 +1235,7 @@ export default function AdminTopicsPanel({
             </div>
 
             {selectedGuide ? (
-              <div className="p-5 space-y-4">
+              <div key={selectedGuide.id} className="bs-fade-up p-5 space-y-4">
                 <div>
                   <h4 className={`text-sm font-bold leading-snug ${headingCls}`}>
                     {selectedGuide.title}
@@ -1160,7 +1253,12 @@ export default function AdminTopicsPanel({
                   className={`rounded-xl border p-4 max-h-72 overflow-y-auto ${subtleSurfaceCls}`}
                 >
                   {inspectLoading ? (
-                    <p className={`text-xs ${subTextCls}`}>Loading guide content...</p>
+                    <div className="space-y-2.5">
+                      <div className={`h-4 w-3/4 rounded ${shimmerCls}`} />
+                      <div className={`h-3 w-full rounded ${shimmerCls}`} />
+                      <div className={`h-3 w-5/6 rounded ${shimmerCls}`} />
+                      <div className={`h-14 w-full rounded-lg mt-2 ${shimmerCls}`} />
+                    </div>
                   ) : selectedGuide.content_json ? (
                     renderTiptapPreview(selectedGuide.content_json, "inspect", isDark)
                   ) : (
@@ -1191,7 +1289,7 @@ export default function AdminTopicsPanel({
                     type="button"
                     disabled={reviewBusy}
                     onClick={() => handleReviewDecision(selectedGuide.id, "reject")}
-                    className={`px-3 py-2 rounded-xl border text-xs font-semibold transition cursor-pointer disabled:opacity-50 ${
+                    className={`bs-press px-3 py-2 rounded-xl border text-xs font-semibold cursor-pointer disabled:opacity-50 ${
                       isDark
                         ? "bg-red-500/15 border-red-500/30 text-red-300 hover:bg-red-600 hover:text-white"
                         : "bg-red-50 border-red-200 text-red-700 hover:bg-red-600 hover:text-white"
@@ -1205,7 +1303,7 @@ export default function AdminTopicsPanel({
                     onClick={() =>
                       handleReviewDecision(selectedGuide.id, "changes_requested")
                     }
-                    className={`px-3 py-2 rounded-xl border text-xs font-semibold transition cursor-pointer disabled:opacity-50 ${
+                    className={`bs-press px-3 py-2 rounded-xl border text-xs font-semibold cursor-pointer disabled:opacity-50 ${
                       isDark
                         ? "bg-amber-500/15 border-amber-500/30 text-amber-300 hover:bg-amber-600 hover:text-white"
                         : "bg-amber-50 border-amber-200 text-amber-900 hover:bg-amber-600 hover:text-white"
@@ -1217,10 +1315,14 @@ export default function AdminTopicsPanel({
                     type="button"
                     disabled={reviewBusy}
                     onClick={() => handleReviewDecision(selectedGuide.id, "approve")}
-                    className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#00796B] hover:bg-[#00695C] text-white text-xs font-semibold transition cursor-pointer disabled:opacity-50"
+                    className="bs-press flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#00796B] hover:bg-[#00695C] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
                   >
-                    <CheckCircle size={14} weight="bold" />
-                    Approve &amp; Publish Live
+                    {reviewBusy && reviewBusyId === selectedGuide.id ? (
+                      <ArrowsClockwise size={14} weight="bold" className="animate-spin" />
+                    ) : (
+                      <CheckCircle size={14} weight="bold" />
+                    )}
+                    <span>Approve &amp; Publish Live</span>
                   </button>
                 </div>
               </div>
@@ -1243,7 +1345,10 @@ export default function AdminTopicsPanel({
 
       {/* ===================== SUB-TAB 2: ALL GUIDES MANAGER ===================== */}
       {subTab === "guides" && (
-        <div className={`rounded-2xl border overflow-hidden ${cardCls}`}>
+        <div
+          key="subtab-guides"
+          className={`bs-fade-up rounded-2xl border overflow-hidden ${cardCls}`}
+        >
           <div
             className={`p-4 sm:px-5 border-b space-y-3 ${
               isDark ? "border-[#22252B]" : "border-[#EFEFEC]"
@@ -1275,7 +1380,7 @@ export default function AdminTopicsPanel({
                   key={f.id}
                   type="button"
                   onClick={() => setGuideStatusFilter(f.id)}
-                  className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 transition cursor-pointer ${
+                  className={`bs-press px-3 py-1.5 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
                     guideStatusFilter === f.id
                       ? "bg-[#00796B] text-white"
                       : isDark
@@ -1304,7 +1409,7 @@ export default function AdminTopicsPanel({
                 return (
                   <div
                     key={g.id}
-                    className={`p-4 sm:px-5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 transition ${
+                    className={`p-4 sm:px-5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 transition-colors duration-150 ${
                       isDark ? "hover:bg-[#181C22]" : "hover:bg-[#FAFAF8]"
                     }`}
                   >
@@ -1325,7 +1430,9 @@ export default function AdminTopicsPanel({
                       <h4 className={`text-sm font-bold mt-1 line-clamp-1 ${headingCls}`}>
                         {g.title}
                       </h4>
-                      <div className={`mt-1 flex flex-wrap items-center gap-3 text-[11px] tabular-nums ${subTextCls}`}>
+                      <div
+                        className={`mt-1 flex flex-wrap items-center gap-3 text-[11px] tabular-nums ${subTextCls}`}
+                      >
                         <span>
                           by{" "}
                           <strong className={headingCls}>
@@ -1347,14 +1454,18 @@ export default function AdminTopicsPanel({
                           href={`/topics/guide/${g.slug}`}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition ${
+                          className={`group bs-press inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold ${
                             isDark
                               ? "bg-[#0D0F12] hover:bg-[#1D2129] border-[#262A32] text-zinc-200"
                               : "bg-white hover:bg-[#F2F2EE] border-[#E4E4E0] text-[#141413]"
                           }`}
                         >
-                          Live
-                          <ArrowUpRight size={12} weight="bold" />
+                          <span>Live</span>
+                          <ArrowUpRight
+                            size={12}
+                            weight="bold"
+                            className="transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
+                          />
                         </a>
                       )}
 
@@ -1364,7 +1475,7 @@ export default function AdminTopicsPanel({
                           setSubTab("queue");
                           handleInspectGuide(g);
                         }}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition cursor-pointer ${
+                        className={`bs-press inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer ${
                           isDark
                             ? "bg-[#0D0F12] hover:bg-[#1D2129] border-[#262A32] text-zinc-200"
                             : "bg-[#FAFAF8] hover:bg-[#EFEFEC] border-[#E4E4E0] text-[#141413]"
@@ -1378,7 +1489,7 @@ export default function AdminTopicsPanel({
                           type="button"
                           disabled={isBusy}
                           onClick={() => handleChangeGuideStatus(g.id, "draft")}
-                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition cursor-pointer disabled:opacity-50 ${
+                          className={`bs-press inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer disabled:opacity-50 ${
                             isDark
                               ? "bg-amber-500/15 border-amber-500/30 text-amber-300 hover:bg-amber-600 hover:text-white"
                               : "bg-amber-50 border-amber-200 text-amber-900 hover:bg-amber-600 hover:text-white"
@@ -1392,7 +1503,7 @@ export default function AdminTopicsPanel({
                           type="button"
                           disabled={isBusy}
                           onClick={() => handleChangeGuideStatus(g.id, "published")}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#00796B] hover:bg-[#00695C] text-white text-[11px] font-semibold transition cursor-pointer disabled:opacity-50"
+                          className="bs-press inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#00796B] hover:bg-[#00695C] text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
                         >
                           <Globe size={12} weight="bold" />
                           Publish
@@ -1400,19 +1511,19 @@ export default function AdminTopicsPanel({
                       )}
 
                       {confirmingDelete ? (
-                        <div className="inline-flex items-center gap-1">
+                        <div className="bs-fade-up inline-flex items-center gap-1">
                           <button
                             type="button"
                             disabled={isBusy}
                             onClick={() => handleDeleteGuide(g.id)}
-                            className="px-2.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-semibold cursor-pointer"
+                            className="bs-press px-2.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-semibold cursor-pointer"
                           >
                             Confirm
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteGuideId(null)}
-                            className={`px-2 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                            className={`bs-press px-2 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer ${
                               isDark
                                 ? "bg-[#0D0F12] border-[#262A32] text-zinc-300"
                                 : "bg-white border-[#E4E4E0] text-[#52524E]"
@@ -1427,7 +1538,7 @@ export default function AdminTopicsPanel({
                           disabled={isBusy}
                           onClick={() => setConfirmDeleteGuideId(g.id)}
                           aria-label="Delete guide"
-                          className={`inline-flex items-center justify-center p-1.5 rounded-lg border transition cursor-pointer disabled:opacity-50 ${
+                          className={`bs-press inline-flex items-center justify-center p-1.5 rounded-lg border cursor-pointer disabled:opacity-50 ${
                             isDark
                               ? "bg-red-500/15 border-red-500/30 text-red-300 hover:bg-red-600 hover:text-white"
                               : "bg-red-50 border-red-200 text-red-700 hover:bg-red-600 hover:text-white"
@@ -1447,8 +1558,7 @@ export default function AdminTopicsPanel({
 
       {/* ===================== SUB-TAB 3: CREATORS MANAGER ===================== */}
       {subTab === "creators" && (
-        <div className="space-y-5">
-          {/* Whitelist Form */}
+        <div key="subtab-creators" className="bs-fade-up space-y-5">
           <form
             onSubmit={handleInviteCreator}
             className={`rounded-2xl border p-5 space-y-3.5 ${cardCls}`}
@@ -1491,14 +1601,17 @@ export default function AdminTopicsPanel({
             <button
               type="submit"
               disabled={inviting}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#00796B] hover:bg-[#00695C] text-white text-xs font-semibold transition cursor-pointer disabled:opacity-50"
+              className="bs-press inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#00796B] hover:bg-[#00695C] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
             >
-              <Plus size={13} weight="bold" />
+              {inviting ? (
+                <ArrowsClockwise size={13} weight="bold" className="animate-spin" />
+              ) : (
+                <Plus size={13} weight="bold" />
+              )}
               {inviting ? "Enrolling..." : "Whitelist Creator"}
             </button>
           </form>
 
-          {/* Enrolled Creators List */}
           <div className={`rounded-2xl border overflow-hidden ${cardCls}`}>
             <div
               className={`px-5 py-3.5 border-b ${
@@ -1522,7 +1635,9 @@ export default function AdminTopicsPanel({
                   return (
                     <div
                       key={c.id}
-                      className="p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      className={`p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors duration-150 ${
+                        isDark ? "hover:bg-[#181C22]" : "hover:bg-[#FAFAF8]"
+                      }`}
                     >
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -1557,7 +1672,9 @@ export default function AdminTopicsPanel({
                             {formatStatusLabel(c.status)}
                           </span>
                         </div>
-                        <div className={`mt-1 flex flex-wrap items-center gap-3 text-[11px] tabular-nums ${subTextCls}`}>
+                        <div
+                          className={`mt-1 flex flex-wrap items-center gap-3 text-[11px] tabular-nums ${subTextCls}`}
+                        >
                           <span>{c.email}</span>
                           <span>
                             {(c.profile_visits ?? 0).toLocaleString("en-IN")} profile visits
@@ -1583,7 +1700,7 @@ export default function AdminTopicsPanel({
                               is_verified: !c.is_verified,
                             })
                           }
-                          className={`px-3 py-1.5 rounded-lg border text-[11px] font-semibold transition cursor-pointer disabled:opacity-50 ${
+                          className={`bs-press px-3 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer disabled:opacity-50 ${
                             isDark
                               ? "bg-[#0D0F12] hover:bg-[#1D2129] border-[#262A32] text-zinc-200"
                               : "bg-[#FAFAF8] hover:bg-[#EFEFEC] border-[#E4E4E0] text-[#141413]"
@@ -1599,7 +1716,7 @@ export default function AdminTopicsPanel({
                               status: c.status === "suspended" ? "active" : "suspended",
                             })
                           }
-                          className={`px-3 py-1.5 rounded-lg border text-[11px] font-semibold transition cursor-pointer disabled:opacity-50 ${
+                          className={`bs-press px-3 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer disabled:opacity-50 ${
                             c.status === "suspended"
                               ? isDark
                                 ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-300"
@@ -1623,8 +1740,7 @@ export default function AdminTopicsPanel({
 
       {/* ===================== SUB-TAB 4: ADSENSE 70% POOL & UPI PAYOUTS ===================== */}
       {subTab === "payouts" && (
-        <div className="space-y-5">
-          {/* Month-End AdSense Pool Calculator */}
+        <div key="subtab-payouts" className="bs-fade-up space-y-5">
           <form
             onSubmit={handleCalculatePool}
             className={`rounded-2xl border p-5 space-y-3.5 ${cardCls}`}
@@ -1666,14 +1782,17 @@ export default function AdminTopicsPanel({
             <button
               type="submit"
               disabled={calculatingPool}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#00796B] hover:bg-[#00695C] text-white text-xs font-semibold transition cursor-pointer disabled:opacity-50"
+              className="bs-press inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#00796B] hover:bg-[#00695C] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
             >
-              <ShieldCheck size={14} weight="bold" />
+              {calculatingPool ? (
+                <ArrowsClockwise size={14} weight="bold" className="animate-spin" />
+              ) : (
+                <ShieldCheck size={14} weight="bold" />
+              )}
               {calculatingPool ? "Computing..." : "Compute 70% Creator Shares"}
             </button>
           </form>
 
-          {/* Pending UPI Settlements */}
           <div className={`rounded-2xl border overflow-hidden ${cardCls}`}>
             <div
               className={`px-5 py-3.5 border-b ${
@@ -1691,89 +1810,102 @@ export default function AdminTopicsPanel({
               </p>
             ) : (
               <div className={`divide-y ${dividerCls}`}>
-                {pendingPayouts.map((p) => (
-                  <div key={p.ledger_id} className="p-4 sm:px-5 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <span className={`text-sm font-bold ${headingCls}`}>
-                          {p.creator_name}
-                        </span>{" "}
-                        <span className={`text-xs ${subTextCls}`}>
-                          (@{p.creator_handle} · {p.month_key})
-                        </span>
-                        <p className={`text-[11px] mt-0.5 tabular-nums ${subTextCls}`}>
-                          {p.verified_views.toLocaleString("en-IN")} verified reads · Account:{" "}
-                          {p.account_holder_name || "—"}
-                        </p>
+                {pendingPayouts.map((p) => {
+                  const isCopied = copiedLedgerId === p.ledger_id;
+                  return (
+                    <div key={p.ledger_id} className="p-4 sm:px-5 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <span className={`text-sm font-bold ${headingCls}`}>
+                            {p.creator_name}
+                          </span>{" "}
+                          <span className={`text-xs ${subTextCls}`}>
+                            (@{p.creator_handle} · {p.month_key})
+                          </span>
+                          <p className={`text-[11px] mt-0.5 tabular-nums ${subTextCls}`}>
+                            {p.verified_views.toLocaleString("en-IN")} verified reads · Account:{" "}
+                            {p.account_holder_name || "—"}
+                          </p>
+                        </div>
+                        <div className="text-right">
+                          <p
+                            className={`text-base font-bold tabular-nums ${
+                              isDark ? "text-emerald-400" : "text-emerald-700"
+                            }`}
+                          >
+                            ₹{p.creator_share_70_inr.toFixed(2)}
+                          </p>
+                          <span
+                            className={`inline-block text-[10px] font-semibold px-2 py-0.5 rounded-md border ${getStatusBadgeCls(
+                              p.status,
+                              isDark
+                            )}`}
+                          >
+                            {formatStatusLabel(p.status)}
+                          </span>
+                        </div>
                       </div>
-                      <div className="text-right">
-                        <p
-                          className={`text-base font-bold tabular-nums ${
-                            isDark ? "text-emerald-400" : "text-emerald-700"
-                          }`}
-                        >
-                          ₹{p.creator_share_70_inr.toFixed(2)}
-                        </p>
-                        <span
-                          className={`inline-block text-[10px] font-semibold px-2 py-0.5 rounded-md border ${getStatusBadgeCls(
-                            p.status,
-                            isDark
-                          )}`}
-                        >
-                          {formatStatusLabel(p.status)}
-                        </span>
-                      </div>
-                    </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      {p.upi_id ? (
-                        <button
-                          type="button"
-                          onClick={() => handleCopyUpi(p.ledger_id, p.upi_id!)}
-                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-mono text-xs font-semibold cursor-pointer ${subtleSurfaceCls}`}
-                        >
-                          <span>{p.upi_id}</span>
-                          {copiedLedgerId === p.ledger_id ? (
-                            <Check size={13} weight="bold" className="text-emerald-500" />
-                          ) : (
-                            <Copy size={13} weight="bold" className={subTextCls} />
-                          )}
-                        </button>
-                      ) : (
-                        <span className="text-xs font-semibold text-amber-500">
-                          {p.in_48h_hold
-                            ? "Blocked by 48-hour UPI security hold"
-                            : "UPI ID not configured"}
-                        </span>
-                      )}
-
-                      {!p.in_48h_hold && p.upi_id && (
-                        <div className="flex flex-1 min-w-[220px] items-center gap-2">
-                          <input
-                            type="text"
-                            value={utrMap[p.ledger_id] || ""}
-                            onChange={(e) =>
-                              setUtrMap((prev) => ({
-                                ...prev,
-                                [p.ledger_id]: e.target.value,
-                              }))
-                            }
-                            placeholder="Enter UPI UTR / Transaction ID"
-                            className={`flex-1 rounded-lg border px-2.5 py-1.5 text-xs font-mono outline-none transition ${inputCls}`}
-                          />
+                      <div className="flex flex-wrap items-center gap-2">
+                        {p.upi_id ? (
                           <button
                             type="button"
-                            disabled={settlingLedgerId === p.ledger_id}
-                            onClick={() => handleMarkPaid(p.ledger_id)}
-                            className="px-3.5 py-1.5 rounded-lg bg-[#00796B] hover:bg-[#00695C] text-white text-xs font-semibold transition cursor-pointer disabled:opacity-50 shrink-0"
+                            onClick={() => handleCopyUpi(p.ledger_id, p.upi_id!)}
+                            className={`bs-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-mono text-xs font-semibold cursor-pointer ${
+                              isCopied
+                                ? isDark
+                                  ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300"
+                                  : "bg-emerald-50 border-emerald-300 text-emerald-800"
+                                : subtleSurfaceCls
+                            }`}
                           >
-                            {settlingLedgerId === p.ledger_id ? "Saving..." : "Mark Paid"}
+                            <span>{isCopied ? "Copied!" : p.upi_id}</span>
+                            {isCopied ? (
+                              <Check
+                                size={13}
+                                weight="bold"
+                                className="text-emerald-500 bs-pop-tick"
+                              />
+                            ) : (
+                              <Copy size={13} weight="bold" className={subTextCls} />
+                            )}
                           </button>
-                        </div>
-                      )}
+                        ) : (
+                          <span className="text-xs font-semibold text-amber-500">
+                            {p.in_48h_hold
+                              ? "Blocked by 48-hour UPI security hold"
+                              : "UPI ID not configured"}
+                          </span>
+                        )}
+
+                        {!p.in_48h_hold && p.upi_id && (
+                          <div className="flex flex-1 min-w-[220px] items-center gap-2">
+                            <input
+                              type="text"
+                              value={utrMap[p.ledger_id] || ""}
+                              onChange={(e) =>
+                                setUtrMap((prev) => ({
+                                  ...prev,
+                                  [p.ledger_id]: e.target.value,
+                                }))
+                              }
+                              placeholder="Enter UPI UTR / Transaction ID"
+                              className={`flex-1 rounded-lg border px-2.5 py-1.5 text-xs font-mono outline-none transition ${inputCls}`}
+                            />
+                            <button
+                              type="button"
+                              disabled={settlingLedgerId === p.ledger_id}
+                              onClick={() => handleMarkPaid(p.ledger_id)}
+                              className="bs-press px-3.5 py-1.5 rounded-lg bg-[#00796B] hover:bg-[#00695C] text-white text-xs font-semibold cursor-pointer disabled:opacity-50 shrink-0"
+                            >
+                              {settlingLedgerId === p.ledger_id ? "Saving..." : "Mark Paid"}
+                            </button>
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

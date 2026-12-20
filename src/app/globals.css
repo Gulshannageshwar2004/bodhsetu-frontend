@@ -87,3 +87,147 @@
 .bs-admin-dark ::-webkit-scrollbar-thumb:hover {
   background: #3e5f8d;
 }
+
+/* =========================================================
+   BodhSetu Interactive Motion Layer (60fps GPU-Accelerated)
+   ========================================================= */
+@keyframes bsFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes bsModalPop {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes bsDrawerRight {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes bsBackdropFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes bsShimmerSweep {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+@keyframes bsPopTick {
+  0% {
+    transform: scale(0.75);
+    opacity: 0.4;
+  }
+  60% {
+    transform: scale(1.12);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.bs-fade-up {
+  animation: bsFadeUp 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.bs-modal-pop {
+  animation: bsModalPop 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.bs-drawer-right {
+  animation: bsDrawerRight 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.bs-backdrop-fade {
+  animation: bsBackdropFade 180ms ease-out both;
+}
+
+.bs-pop-tick {
+  animation: bsPopTick 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.bs-press {
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease,
+    box-shadow 180ms ease;
+}
+
+.bs-press:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.bs-card-interactive {
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 180ms ease,
+    background-color 180ms ease,
+    box-shadow 200ms ease;
+}
+
+.bs-card-interactive:hover {
+  transform: translateY(-2px);
+}
+
+.bs-card-interactive:active {
+  transform: translateY(0) scale(0.99);
+}
+
+.bs-shimmer-dark {
+  background: linear-gradient(90deg, #181c23 25%, #232833 50%, #181c23 75%);
+  background-size: 200% 100%;
+  animation: bsShimmerSweep 1.35s ease-in-out infinite;
+}
+
+.bs-shimmer-light {
+  background: linear-gradient(90deg, #efefe9 25%, #f8f8f5 50%, #efefe9 75%);
+  background-size: 200% 100%;
+  animation: bsShimmerSweep 1.35s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bs-fade-up,
+  .bs-modal-pop,
+  .bs-drawer-right,
+  .bs-backdrop-fade,
+  .bs-pop-tick,
+  .bs-shimmer-dark,
+  .bs-shimmer-light {
+    animation: none !important;
+  }
+  .bs-card-interactive:hover,
+  .bs-press:active {
+    transform: none !important;
+  }
+}
