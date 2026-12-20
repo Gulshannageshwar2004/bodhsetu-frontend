@@ -12,6 +12,7 @@ import {
   Books,
   Camera,
   Check,
+  CheckCircle,
   ClockCounterClockwise,
   Crown,
   Desktop,
@@ -29,6 +30,8 @@ import {
   Star,
   Trash,
   User,
+  Users,
+  Wallet,
   WarningCircle,
 } from "@phosphor-icons/react";
 import PremiumMembershipCard from "../../components/PremiumMembershipCard";
@@ -36,7 +39,9 @@ import { ReviewModal } from "../../components/ReviewFeedbackSystem";
 import { toggleSavedItem } from "../../utils/pendingAction";
 
 const API_BASE = "https://api.bodhsetu.in";
+const CREATOR_STUDIO_PATH = "/topics/creator-studio";
 const MAX_BIO_CHARS = 240;
+const SAFE_HANDLE_RE = /^[a-z0-9_]{3,28}$/;
 
 type ProfileTab = "details" | "activity" | "saved" | "reviews";
 type ActivityFilter = "all" | "download" | "read" | "visit";
@@ -62,6 +67,34 @@ interface ActivityItem {
   title: string;
   url: string;
   time: string;
+}
+
+interface DownloadItem {
+  title: string;
+  type?: string;
+  size?: string;
+  time?: string;
+}
+
+interface CreatorSummaryData {
+  is_creator: boolean;
+  is_admin: boolean;
+  creator: {
+    handle: string;
+    display_name: string;
+    is_verified: boolean;
+    status: string;
+  } | null;
+  stats: {
+    total_guides: number;
+    published_guides: number;
+    pending_review: number;
+    total_reads: number;
+    views_last_28_days: number;
+    profile_visits: number;
+    total_helpful: number;
+    pending_balance_inr: number;
+  } | null;
 }
 
 interface FullProfileData {
@@ -99,7 +132,7 @@ interface FullProfileData {
   } | null;
   wishlist: SavedItem[];
   saved: SavedItem[];
-  downloads: any[];
+  downloads: DownloadItem[];
   activity_counts: {
     visits: number;
     reads: number;
@@ -124,12 +157,35 @@ function isSafeImageSrc(src?: string | null): boolean {
   return isSafeUrl(trimmed) || trimmed.startsWith("data:image/");
 }
 
+function readStoredAuth(): { email: string | null; token: string | null } {
+  try {
+    return {
+      email: localStorage.getItem("bodhsetu_user_email"),
+      token: localStorage.getItem("bodhsetu_auth_token"),
+    };
+  } catch {
+    return { email: null, token: null };
+  }
+}
+
+function buildAuthHeaders(
+  token: string | null,
+  extra?: Record<string, string>
+): HeadersInit {
+  const headers: Record<string, string> = { ...(extra || {}) };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  return headers;
+}
+
 export default function FullProfilePage() {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [loginEmail, setLoginEmail] = useState<string | null>(null);
+  const [authToken, setAuthToken] = useState<string | null>(null);
   const [data, setData] = useState<FullProfileData | null>(null);
+  const [creatorSummary, setCreatorSummary] =
+    useState<CreatorSummaryData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<ProfileTab>("details");
@@ -155,42 +211,76 @@ export default function FullProfilePage() {
   const [showReviewModal, setShowReviewModal] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
 
-  const loadFullProfile = useCallback(async (email: string) => {
-    try {
-      const res = await fetch(
-        `${API_BASE}/api/profile/full?email=${encodeURIComponent(email)}`,
-        { cache: "no-store" }
-      );
-      if (!res.ok) {
-        setLoadError("Profile details load nahi ho paayi. Dobara try karein.");
-        return;
+  const loadFullProfile = useCallback(
+    async (email: string, token: string | null) => {
+      try {
+        const profileReq = fetch(
+          `${API_BASE}/api/profile/full?email=${encodeURIComponent(email)}`,
+          {
+            headers: buildAuthHeaders(token),
+            cache: "no-store",
+          }
+        );
+
+        const creatorReq = token
+          ? fetch(`${API_BASE}/api/creator/me/summary`, {
+              headers: buildAuthHeaders(token),
+              cache: "no-store",
+            }).catch(() => null)
+          : Promise.resolve(null);
+
+        const [res, creatorRes] = await Promise.all([profileReq, creatorReq]);
+
+        if (!res.ok) {
+          setLoadError("Profile details load nahi ho paayi. Dobara try karein.");
+        } else {
+          const json: FullProfileData = await res.json();
+          setData(json);
+          setName(json.profile?.name || "");
+          setDisplayEmail(json.profile?.display_email || email);
+          setMobile(json.profile?.mobile || "");
+          setCollege(json.profile?.college || "");
+          setBranch(json.profile?.branch || "");
+          setBio(json.profile?.bio || "");
+          setAvatar(json.profile?.profile_image || null);
+          setAvatarBroken(false);
+          setLoadError(null);
+        }
+
+        if (creatorRes && creatorRes.ok) {
+          const summaryJson = (await creatorRes
+            .json()
+            .catch(() => null)) as CreatorSummaryData | null;
+          if (summaryJson) setCreatorSummary(summaryJson);
+        }
+      } catch {
+        setLoadError("Network issue — profile load nahi ho paayi.");
+      } finally {
+        setIsLoading(false);
       }
-      const json: FullProfileData = await res.json();
-      setData(json);
-      setName(json.profile?.name || "");
-      setDisplayEmail(json.profile?.display_email || email);
-      setMobile(json.profile?.mobile || "");
-      setCollege(json.profile?.college || "");
-      setBranch(json.profile?.branch || "");
-      setBio(json.profile?.bio || "");
-      setAvatar(json.profile?.profile_image || null);
-      setAvatarBroken(false);
-      setLoadError(null);
-    } catch {
-      setLoadError("Network issue — profile load nahi ho paayi.");
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
+    },
+    []
+  );
 
   useEffect(() => {
-    const savedEmail = localStorage.getItem("bodhsetu_user_email");
-    if (!savedEmail) {
-      router.replace("/?login=1");
-      return;
+    let cancelled = false;
+
+    async function bootstrap() {
+      const { email: savedEmail, token: savedToken } = readStoredAuth();
+      if (!savedEmail) {
+        router.replace("/?login=1");
+        return;
+      }
+      if (cancelled) return;
+      setLoginEmail(savedEmail);
+      setAuthToken(savedToken);
+      await loadFullProfile(savedEmail, savedToken);
     }
-    setLoginEmail(savedEmail);
-    loadFullProfile(savedEmail);
+
+    bootstrap();
+    return () => {
+      cancelled = true;
+    };
   }, [router, refreshKey, loadFullProfile]);
 
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -216,10 +306,11 @@ export default function FullProfilePage() {
     try {
       const res = await fetch(`${API_BASE}/api/upload-profile/`, {
         method: "POST",
+        headers: buildAuthHeaders(authToken),
         body: formData,
       });
       const json = await res.json().catch(() => ({}));
-      if (res.ok && json.image_url) {
+      if (res.ok && json.image_url && isSafeImageSrc(json.image_url)) {
         setAvatar(json.image_url);
         setAvatarBroken(false);
         toast.success("Profile photo updated.");
@@ -239,8 +330,13 @@ export default function FullProfilePage() {
     if (!loginEmail) return;
 
     const cleanName = name.trim();
+    const cleanMobile = mobile.trim();
     if (!cleanName) {
       toast.warning("Please enter your full name.");
+      return;
+    }
+    if (cleanMobile && !/^[0-9+\-\s()]{7,20}$/.test(cleanMobile)) {
+      toast.warning("Please enter a valid mobile number.");
       return;
     }
 
@@ -248,12 +344,14 @@ export default function FullProfilePage() {
     try {
       const res = await fetch(`${API_BASE}/api/profile/update`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
+        headers: buildAuthHeaders(authToken, {
+          "Content-Type": "application/json",
+        }),
         body: JSON.stringify({
           email: loginEmail,
           name: cleanName,
           display_email: displayEmail.trim(),
-          mobile: mobile.trim(),
+          mobile: cleanMobile,
           college: college.trim(),
           branch: branch.trim(),
           bio: bio.trim().slice(0, MAX_BIO_CHARS),
@@ -261,7 +359,11 @@ export default function FullProfilePage() {
       });
       const json = await res.json().catch(() => ({}));
       if (res.ok) {
-        localStorage.setItem("bodhsetu_user_name", cleanName);
+        try {
+          localStorage.setItem("bodhsetu_user_name", cleanName);
+        } catch {
+          // Ignore storage error
+        }
         toast.success("Profile details saved.");
         setRefreshKey((k) => k + 1);
       } else {
@@ -312,11 +414,15 @@ export default function FullProfilePage() {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-[#F8FAFC] flex flex-col items-center justify-center gap-3 p-4">
-        <div className="animate-spin rounded-full h-9 w-9 border-2 border-slate-200 border-t-blue-600" />
-        <p className="text-xs font-semibold text-slate-500">
-          Loading your profile...
-        </p>
+      <div className="min-h-screen bg-[#F8FAFC] p-3.5 sm:p-5 md:p-8">
+        <div className="max-w-5xl mx-auto space-y-5">
+          <div className="h-16 rounded-2xl bg-white border border-slate-200/80 animate-pulse" />
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            <div className="lg:col-span-2 h-56 rounded-2xl bg-white border border-slate-200/80 animate-pulse" />
+            <div className="h-56 rounded-2xl bg-slate-900/90 animate-pulse" />
+          </div>
+          <div className="h-28 rounded-2xl bg-white border border-slate-200/80 animate-pulse" />
+        </div>
       </div>
     );
   }
@@ -337,6 +443,15 @@ export default function FullProfilePage() {
   const reviewTags = Array.isArray(data?.my_review?.tags)
     ? data!.my_review!.tags
     : [];
+
+  const isActiveCreator = Boolean(
+    creatorSummary?.is_creator && creatorSummary?.creator
+  );
+  const safeCreatorHandle =
+    creatorSummary?.creator?.handle &&
+    SAFE_HANDLE_RE.test(creatorSummary.creator.handle)
+      ? creatorSummary.creator.handle
+      : null;
 
   const profileTabs: {
     id: ProfileTab;
@@ -361,16 +476,16 @@ export default function FullProfilePage() {
   ];
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] p-3.5 sm:p-5 md:p-8 pb-20 text-slate-900">
-      <div className="max-w-5xl mx-auto space-y-5">
+    <div className="min-h-screen bg-[#F8FAFC] px-3.5 py-3.5 sm:p-5 md:p-8 pb-24 sm:pb-16 text-slate-900">
+      <div className="max-w-5xl mx-auto space-y-4 sm:space-y-5">
         {/* Top Bar */}
-        <header className="bg-white rounded-2xl px-4 py-3.5 md:px-5 md:py-4 border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="bg-white rounded-2xl px-3.5 py-3 sm:px-5 sm:py-4 border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <button
               type="button"
               aria-label="Back to Dashboard"
               onClick={() => router.push("/")}
-              className="w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-slate-700 hover:text-slate-950 flex items-center justify-center transition cursor-pointer shrink-0"
+              className="w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-slate-700 hover:text-slate-950 flex items-center justify-center transition cursor-pointer shrink-0 active:scale-[0.97]"
             >
               <ArrowLeft size={17} weight="bold" />
             </button>
@@ -383,8 +498,8 @@ export default function FullProfilePage() {
               <h1 className="text-base sm:text-lg md:text-xl font-bold tracking-tight text-slate-950 leading-none">
                 My Profile
               </h1>
-              <p className="text-xs text-slate-500 mt-1 truncate">
-                Account details, membership status, study history &amp; saved library
+              <p className="text-[11px] sm:text-xs text-slate-500 mt-1 truncate">
+                Account, membership, Creator Studio &amp; saved library
               </p>
             </div>
           </div>
@@ -392,7 +507,7 @@ export default function FullProfilePage() {
           <button
             type="button"
             onClick={() => router.push("/")}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 hover:text-slate-950 text-xs font-semibold transition cursor-pointer shrink-0"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 hover:text-slate-950 text-xs font-semibold transition cursor-pointer shrink-0 active:scale-[0.98]"
           >
             <House size={15} weight="duotone" className="text-blue-600" />
             <span className="hidden sm:inline">Dashboard</span>
@@ -408,7 +523,9 @@ export default function FullProfilePage() {
             </span>
             <button
               type="button"
-              onClick={() => loginEmail && loadFullProfile(loginEmail)}
+              onClick={() =>
+                loginEmail && loadFullProfile(loginEmail, authToken)
+              }
               className="inline-flex items-center gap-1 bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded-lg font-semibold cursor-pointer shrink-0"
             >
               <ArrowsClockwise size={13} weight="bold" />
@@ -418,9 +535,10 @@ export default function FullProfilePage() {
         )}
 
         {/* Hero Profile Card + Membership Card */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-          <section className="lg:col-span-2 bg-white rounded-2xl p-5 md:p-6 border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] flex flex-col justify-between gap-5">
-            <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-5">
+          <section className="lg:col-span-2 bg-white rounded-2xl p-4 sm:p-5 md:p-6 border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] flex flex-col justify-between gap-4 sm:gap-5">
+            {/* Compact Native Identity Row (Phone & Desktop) */}
+            <div className="flex items-start gap-3.5 sm:gap-4">
               {/* Avatar + Upload Trigger */}
               <div className="relative shrink-0">
                 <input
@@ -435,12 +553,13 @@ export default function FullProfilePage() {
                   disabled={isUploadingPhoto}
                   onClick={() => fileInputRef.current?.click()}
                   title="Change profile photo"
-                  className="w-20 h-20 rounded-full bg-slate-900 text-white text-2xl font-bold flex items-center justify-center overflow-hidden shadow-sm cursor-pointer ring-4 ring-slate-100 hover:ring-blue-100 transition disabled:opacity-60"
+                  className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-slate-900 text-white text-xl sm:text-2xl font-bold flex items-center justify-center overflow-hidden shadow-sm cursor-pointer ring-4 ring-slate-100 hover:ring-blue-100 transition disabled:opacity-60"
                 >
                   {safeAvatar ? (
                     <img
                       src={safeAvatar}
                       alt={name || "Student"}
+                      referrerPolicy="no-referrer"
                       onError={() => setAvatarBroken(true)}
                       className="w-full h-full object-cover"
                     />
@@ -453,48 +572,58 @@ export default function FullProfilePage() {
                   disabled={isUploadingPhoto}
                   onClick={() => fileInputRef.current?.click()}
                   aria-label="Upload new profile photo"
-                  className="absolute -bottom-0.5 -right-0.5 w-7 h-7 rounded-full bg-blue-600 hover:bg-blue-700 text-white border-2 border-white flex items-center justify-center shadow-sm transition cursor-pointer disabled:opacity-60"
+                  className="absolute -bottom-0.5 -right-0.5 w-6 h-6 sm:w-7 sm:h-7 rounded-full bg-blue-600 hover:bg-blue-700 text-white border-2 border-white flex items-center justify-center shadow-sm transition cursor-pointer disabled:opacity-60"
                 >
                   {isUploadingPhoto ? (
-                    <ArrowsClockwise size={13} weight="bold" className="animate-spin" />
+                    <ArrowsClockwise
+                      size={12}
+                      weight="bold"
+                      className="animate-spin"
+                    />
                   ) : (
-                    <Camera size={13} weight="bold" />
+                    <Camera size={12} weight="bold" />
                   )}
                 </button>
               </div>
 
               {/* Identity & Contact Info */}
-              <div className="flex-1 text-center sm:text-left min-w-0">
-                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 mb-1.5">
-                  <h2 className="text-lg sm:text-xl font-bold tracking-tight text-slate-950 truncate">
+              <div className="flex-1 text-left min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 mb-1">
+                  <h2 className="text-base sm:text-xl font-bold tracking-tight text-slate-950 truncate">
                     {name || "BodhSetu Student"}
                   </h2>
                   <span
-                    className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-md border ${
+                    className={`inline-flex items-center gap-1 text-[10px] sm:text-[11px] font-semibold px-2 py-0.5 rounded-md border ${
                       isPremium
                         ? "bg-amber-50 text-amber-800 border-amber-200/80"
                         : "bg-blue-50 text-blue-700 border-blue-100"
                     }`}
                   >
                     {isPremium && (
-                      <Crown size={11} weight="fill" className="text-amber-500" />
+                      <Crown
+                        size={11}
+                        weight="fill"
+                        className="text-amber-500"
+                      />
                     )}
                     {data?.summary?.plan_name || "Free Student Plan"}
                   </span>
                 </div>
 
                 <div className="space-y-1 text-xs text-slate-600 font-medium">
-                  <p className="inline-flex items-center justify-center sm:justify-start gap-1.5 truncate max-w-full">
+                  <p className="flex items-center gap-1.5 min-w-0">
                     <EnvelopeSimple
                       size={14}
                       weight="duotone"
                       className="text-slate-400 shrink-0"
                     />
-                    <span className="truncate">{displayEmail || loginEmail}</span>
+                    <span className="truncate">
+                      {displayEmail || loginEmail}
+                    </span>
                   </p>
 
                   {mobile && (
-                    <p className="flex items-center justify-center sm:justify-start gap-1.5">
+                    <p className="flex items-center gap-1.5">
                       <Phone
                         size={14}
                         weight="duotone"
@@ -505,7 +634,7 @@ export default function FullProfilePage() {
                   )}
 
                   {(college || branch) && (
-                    <p className="flex items-center justify-center sm:justify-start gap-1.5 text-slate-800 font-semibold pt-0.5">
+                    <p className="flex items-center gap-1.5 text-slate-800 font-semibold pt-0.5 min-w-0">
                       <GraduationCap
                         size={15}
                         weight="duotone"
@@ -518,7 +647,7 @@ export default function FullProfilePage() {
                   )}
 
                   {bio && (
-                    <p className="text-xs text-slate-500 pt-1 line-clamp-2">
+                    <p className="text-xs text-slate-500 pt-0.5 line-clamp-2">
                       {bio}
                     </p>
                   )}
@@ -526,9 +655,9 @@ export default function FullProfilePage() {
               </div>
             </div>
 
-            {/* 4 Live Stats Cards */}
+            {/* 4 Live Study Stats Cards */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              <div className="bg-slate-50/80 rounded-xl p-3 border border-slate-200/70">
+              <div className="bg-slate-50/85 rounded-xl p-3 border border-slate-200/75">
                 <div className="flex items-center justify-between mb-1">
                   <span className="text-[11px] font-semibold text-slate-500">
                     Downloads
@@ -539,12 +668,12 @@ export default function FullProfilePage() {
                     className="text-blue-600"
                   />
                 </div>
-                <div className="text-xl font-bold text-slate-950 tabular-nums">
+                <div className="text-lg sm:text-xl font-bold text-slate-950 tabular-nums">
                   {data?.activity_counts?.downloads ?? 0}
                 </div>
               </div>
 
-              <div className="bg-slate-50/80 rounded-xl p-3 border border-slate-200/70">
+              <div className="bg-slate-50/85 rounded-xl p-3 border border-slate-200/75">
                 <div className="flex items-center justify-between mb-1">
                   <span className="text-[11px] font-semibold text-slate-500">
                     PDFs Read
@@ -555,31 +684,31 @@ export default function FullProfilePage() {
                     className="text-emerald-600"
                   />
                 </div>
-                <div className="text-xl font-bold text-slate-950 tabular-nums">
+                <div className="text-lg sm:text-xl font-bold text-slate-950 tabular-nums">
                   {data?.activity_counts?.reads ?? 0}
                 </div>
               </div>
 
-              <div className="bg-slate-50/80 rounded-xl p-3 border border-slate-200/70">
+              <div className="bg-slate-50/85 rounded-xl p-3 border border-slate-200/75">
                 <div className="flex items-center justify-between mb-1">
                   <span className="text-[11px] font-semibold text-slate-500">
                     Saved Items
                   </span>
                   <Heart size={15} weight="duotone" className="text-rose-500" />
                 </div>
-                <div className="text-xl font-bold text-slate-950 tabular-nums">
+                <div className="text-lg sm:text-xl font-bold text-slate-950 tabular-nums">
                   {wishlistItems.length + savedItems.length}
                 </div>
               </div>
 
-              <div className="bg-slate-50/80 rounded-xl p-3 border border-slate-200/70">
+              <div className="bg-slate-50/85 rounded-xl p-3 border border-slate-200/75">
                 <div className="flex items-center justify-between mb-1">
                   <span className="text-[11px] font-semibold text-slate-500">
                     Points
                   </span>
                   <Gift size={15} weight="duotone" className="text-amber-500" />
                 </div>
-                <div className="text-xl font-bold text-slate-950 tabular-nums">
+                <div className="text-lg sm:text-xl font-bold text-slate-950 tabular-nums">
                   {data?.summary?.stats?.points ?? 0}
                 </div>
               </div>
@@ -595,59 +724,246 @@ export default function FullProfilePage() {
           />
         </div>
 
-        {/* Section Tabs */}
+        {/* BodhSetu Creator Studio Card (YouTube / GeeksforGeeks Style) */}
+        <section
+          aria-label="BodhSetu Creator Studio"
+          className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+        >
+          {isActiveCreator && creatorSummary?.creator && creatorSummary?.stats ? (
+            <div className="space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start sm:items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
+                    <PencilSimple size={18} weight="bold" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <h3 className="text-sm sm:text-base font-bold text-slate-950 tracking-tight">
+                        Creator Studio
+                      </h3>
+                      {safeCreatorHandle && (
+                        <span className="text-xs font-mono font-semibold text-slate-500">
+                          @{safeCreatorHandle}
+                        </span>
+                      )}
+                      {creatorSummary.creator.is_verified && (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200/80">
+                          <CheckCircle size={11} weight="fill" />
+                          Verified Educator
+                        </span>
+                      )}
+                      {creatorSummary.is_admin && (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-800 border border-slate-200">
+                          <ShieldCheck size={11} weight="fill" />
+                          Admin
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Manage your study guides, verified reads, profile visits
+                      &amp; 70% AdSense UPI payouts
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
+                  {safeCreatorHandle && (
+                    <a
+                      href={`/topics/creator/${safeCreatorHandle}`}
+                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold transition active:scale-[0.99]"
+                    >
+                      <span>Public Profile</span>
+                      <ArrowUpRight size={13} weight="bold" />
+                    </a>
+                  )}
+                  <a
+                    href={CREATOR_STUDIO_PATH}
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition active:scale-[0.99]"
+                  >
+                    <PencilSimple size={14} weight="bold" />
+                    <span>Open Creator Studio</span>
+                    <ArrowUpRight size={13} weight="bold" />
+                  </a>
+                </div>
+              </div>
+
+              {/* Creator Live Metrics (2x2 on Phone, 4-col on Desktop) */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1 border-t border-slate-100">
+                <div className="bg-slate-50/80 rounded-xl p-3 border border-slate-200/70">
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      Profile Visits
+                    </span>
+                    <Users
+                      size={14}
+                      weight="duotone"
+                      className="text-slate-600"
+                    />
+                  </div>
+                  <div className="text-lg font-bold text-slate-950 tabular-nums">
+                    {creatorSummary.stats.profile_visits.toLocaleString(
+                      "en-IN"
+                    )}
+                  </div>
+                </div>
+
+                <div className="bg-slate-50/80 rounded-xl p-3 border border-slate-200/70">
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      Guide Reads
+                    </span>
+                    <Eye
+                      size={14}
+                      weight="duotone"
+                      className="text-blue-600"
+                    />
+                  </div>
+                  <div className="text-lg font-bold text-slate-950 tabular-nums">
+                    {creatorSummary.stats.total_reads.toLocaleString("en-IN")}
+                  </div>
+                </div>
+
+                <div className="bg-slate-50/80 rounded-xl p-3 border border-slate-200/70">
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      Published
+                    </span>
+                    <FileText
+                      size={14}
+                      weight="duotone"
+                      className="text-emerald-600"
+                    />
+                  </div>
+                  <div className="flex items-baseline gap-1.5">
+                    <span className="text-lg font-bold text-slate-950 tabular-nums">
+                      {creatorSummary.stats.published_guides}
+                    </span>
+                    {creatorSummary.stats.pending_review > 0 && (
+                      <span className="text-[10px] font-semibold text-amber-700">
+                        +{creatorSummary.stats.pending_review} in review
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="bg-slate-50/80 rounded-xl p-3 border border-slate-200/70">
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      Creator Wallet
+                    </span>
+                    <Wallet
+                      size={14}
+                      weight="duotone"
+                      className="text-emerald-700"
+                    />
+                  </div>
+                  <div className="text-lg font-bold text-emerald-800 tabular-nums">
+                    ₹{creatorSummary.stats.pending_balance_inr.toFixed(0)}
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
+              <div className="flex items-start gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-slate-100 border border-slate-200/80 text-slate-900 flex items-center justify-center shrink-0 mt-0.5 sm:mt-0">
+                  <PencilSimple size={18} weight="duotone" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm sm:text-base font-bold text-slate-950 tracking-tight">
+                      BodhSetu Creator Studio
+                    </h3>
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200/80">
+                      70% AdSense Share
+                    </span>
+                    {creatorSummary?.is_admin && (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-800 border border-slate-200">
+                        <ShieldCheck size={11} weight="fill" />
+                        Admin Desk
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                    Write unit-wise CS &amp; engineering study guides like
+                    GeeksforGeeks. Every guide is editorially reviewed before
+                    publishing and pays directly via UPI.
+                  </p>
+                </div>
+              </div>
+
+              <a
+                href={CREATOR_STUDIO_PATH}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition shrink-0 active:scale-[0.99]"
+              >
+                <PencilSimple size={14} weight="bold" />
+                <span>
+                  {creatorSummary?.is_admin
+                    ? "Open Creator & Admin Studio"
+                    : "Create Educational Content"}
+                </span>
+                <ArrowUpRight size={13} weight="bold" />
+              </a>
+            </div>
+          )}
+        </section>
+
+        {/* Section Tabs — Native Single-Row Scrollable Strip on Phone, 4-Col Grid on Desktop */}
         <nav
           aria-label="Profile sections"
-          className="flex flex-wrap gap-1.5 bg-white p-1.5 rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+          className="bg-white p-1.5 rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
-          {profileTabs.map((tab) => {
-            const TabIcon = tab.Icon;
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`flex-1 min-w-[130px] py-2.5 px-3 rounded-xl text-xs font-semibold transition cursor-pointer inline-flex items-center justify-center gap-2 ${
-                  active
-                    ? "bg-slate-900 text-white shadow-sm"
-                    : "text-slate-600 hover:bg-slate-100 hover:text-slate-950"
-                }`}
-              >
-                <TabIcon
-                  size={15}
-                  weight={active ? "fill" : "duotone"}
-                  className={active ? "text-blue-300" : "text-slate-400"}
-                />
-                <span>{tab.label}</span>
-                {tab.count !== undefined && tab.count > 0 && (
-                  <span
-                    className={`text-[10px] px-1.5 py-0.5 rounded-md tabular-nums ${
-                      active
-                        ? "bg-white/15 text-white"
-                        : "bg-slate-100 text-slate-600"
-                    }`}
-                  >
-                    {tab.count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+          <div className="flex flex-nowrap sm:grid sm:grid-cols-4 gap-1.5 min-w-max sm:min-w-0">
+            {profileTabs.map((tab) => {
+              const TabIcon = tab.Icon;
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`py-2.5 px-3.5 sm:px-3 rounded-xl text-xs font-semibold transition cursor-pointer inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 active:scale-[0.98] ${
+                    active
+                      ? "bg-slate-900 text-white shadow-sm"
+                      : "text-slate-600 hover:bg-slate-100 hover:text-slate-950"
+                  }`}
+                >
+                  <TabIcon
+                    size={15}
+                    weight={active ? "fill" : "duotone"}
+                    className={active ? "text-blue-300" : "text-slate-400"}
+                  />
+                  <span>{tab.label}</span>
+                  {tab.count !== undefined && tab.count > 0 && (
+                    <span
+                      className={`text-[10px] px-1.5 py-0.5 rounded-md tabular-nums ${
+                        active
+                          ? "bg-white/15 text-white"
+                          : "bg-slate-100 text-slate-600"
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </nav>
 
         {/* TAB 1: PERSONAL DETAILS */}
         {activeTab === "details" && (
           <form
             onSubmit={handleSaveDetails}
-            className="bg-white rounded-2xl p-5 md:p-7 border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-5"
+            className="bg-white rounded-2xl p-4 sm:p-5 md:p-7 border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-5"
           >
             <div>
               <h3 className="text-base font-bold text-slate-950">
                 Profile Information
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Keep your academic details up to date for personalized recommendations
+                Keep your academic details up to date for personalized
+                recommendations
               </p>
             </div>
 
@@ -662,7 +978,7 @@ export default function FullProfilePage() {
                   maxLength={80}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm font-medium text-slate-900 outline-none focus:border-blue-600 transition"
+                  className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-base sm:text-sm font-medium text-slate-900 outline-none focus:border-blue-600 transition"
                 />
               </div>
 
@@ -676,7 +992,7 @@ export default function FullProfilePage() {
                   value={mobile}
                   onChange={(e) => setMobile(e.target.value)}
                   placeholder="+91 98765 43210"
-                  className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm font-medium text-slate-900 placeholder:text-slate-400 outline-none focus:border-blue-600 transition"
+                  className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-base sm:text-sm font-medium text-slate-900 placeholder:text-slate-400 outline-none focus:border-blue-600 transition"
                 />
               </div>
 
@@ -689,16 +1005,17 @@ export default function FullProfilePage() {
                   maxLength={120}
                   value={displayEmail}
                   onChange={(e) => setDisplayEmail(e.target.value)}
-                  className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm font-medium text-slate-900 outline-none focus:border-blue-600 transition"
+                  className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-base sm:text-sm font-medium text-slate-900 outline-none focus:border-blue-600 transition"
                 />
-                <p className="flex items-center gap-1.5 text-[11px] text-slate-400 font-medium mt-1.5">
+                <p className="flex items-start gap-1.5 text-[11px] text-slate-400 font-medium mt-1.5">
                   <ShieldCheck
                     size={13}
                     weight="duotone"
-                    className="text-emerald-600 shrink-0"
+                    className="text-emerald-600 shrink-0 mt-0.5"
                   />
                   <span>
-                    Login account ({loginEmail}) stays securely linked for Premium access.
+                    Login account ({loginEmail}) stays securely linked for
+                    Premium access.
                   </span>
                 </p>
               </div>
@@ -713,7 +1030,7 @@ export default function FullProfilePage() {
                   value={branch}
                   onChange={(e) => setBranch(e.target.value)}
                   placeholder="e.g. B.Tech CSE (RGPV)"
-                  className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm font-medium text-slate-900 placeholder:text-slate-400 outline-none focus:border-blue-600 transition"
+                  className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-base sm:text-sm font-medium text-slate-900 placeholder:text-slate-400 outline-none focus:border-blue-600 transition"
                 />
               </div>
 
@@ -727,7 +1044,7 @@ export default function FullProfilePage() {
                   value={college}
                   onChange={(e) => setCollege(e.target.value)}
                   placeholder="Apne college ya university ka naam likhein"
-                  className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm font-medium text-slate-900 placeholder:text-slate-400 outline-none focus:border-blue-600 transition"
+                  className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-base sm:text-sm font-medium text-slate-900 placeholder:text-slate-400 outline-none focus:border-blue-600 transition"
                 />
               </div>
 
@@ -746,7 +1063,7 @@ export default function FullProfilePage() {
                   value={bio}
                   onChange={(e) => setBio(e.target.value)}
                   placeholder="e.g. Preparing for Semester Exams & GATE"
-                  className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm font-medium text-slate-900 placeholder:text-slate-400 outline-none focus:border-blue-600 resize-none transition"
+                  className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-base sm:text-sm font-medium text-slate-900 placeholder:text-slate-400 outline-none focus:border-blue-600 resize-none transition"
                 />
               </div>
             </div>
@@ -755,7 +1072,7 @@ export default function FullProfilePage() {
               <button
                 type="submit"
                 disabled={isSaving}
-                className="px-6 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-semibold text-sm transition cursor-pointer"
+                className="w-full sm:w-auto px-6 py-3 sm:py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-semibold text-sm transition cursor-pointer active:scale-[0.99]"
               >
                 {isSaving ? "Saving..." : "Save Profile Changes"}
               </button>
@@ -765,8 +1082,8 @@ export default function FullProfilePage() {
 
         {/* TAB 2: STUDY ACTIVITY, READS & DOWNLOADS */}
         {activeTab === "activity" && (
-          <section className="bg-white rounded-2xl p-5 md:p-7 border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+          <section className="bg-white rounded-2xl p-4 sm:p-5 md:p-7 border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h3 className="text-base font-bold text-slate-950">
                   Study Activity &amp; Downloads
@@ -775,7 +1092,7 @@ export default function FullProfilePage() {
                   Recently opened notes, books, and downloaded PDFs
                 </p>
               </div>
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-nowrap overflow-x-auto gap-1.5 pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 {(
                   [
                     { id: "all", label: "All" },
@@ -788,9 +1105,9 @@ export default function FullProfilePage() {
                     key={f.id}
                     type="button"
                     onClick={() => setActivityFilter(f.id)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
                       activityFilter === f.id
-                        ? "bg-blue-600 text-white"
+                        ? "bg-slate-900 text-white"
                         : "bg-slate-100 text-slate-600 hover:bg-slate-200/80"
                     }`}
                   >
@@ -852,8 +1169,9 @@ export default function FullProfilePage() {
               </div>
             ) : (
               <div className="space-y-2">
-                {activityFilter === "all" && (data?.downloads || []).length > 0 ? (
-                  (data?.downloads || []).map((dl: any, idx: number) => (
+                {activityFilter === "all" &&
+                (data?.downloads || []).length > 0 ? (
+                  (data?.downloads || []).map((dl, idx) => (
                     <div
                       key={idx}
                       className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50/80 border border-slate-200/70"
@@ -894,7 +1212,7 @@ export default function FullProfilePage() {
 
         {/* TAB 3: WISHLIST & SAVED */}
         {activeTab === "saved" && (
-          <section className="bg-white rounded-2xl p-5 md:p-7 border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-5">
+          <section className="bg-white rounded-2xl p-4 sm:p-5 md:p-7 border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex gap-2">
                 <button
@@ -971,6 +1289,7 @@ export default function FullProfilePage() {
                             <img
                               src={safeThumb}
                               alt={item.title}
+                              referrerPolicy="no-referrer"
                               onError={() =>
                                 setBrokenThumbs((prev) => ({
                                   ...prev,
@@ -1045,7 +1364,7 @@ export default function FullProfilePage() {
 
         {/* TAB 4: MY REVIEW */}
         {activeTab === "reviews" && (
-          <section className="bg-white rounded-2xl p-5 md:p-7 border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+          <section className="bg-white rounded-2xl p-4 sm:p-5 md:p-7 border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
               <div>
                 <h3 className="text-base font-bold text-slate-950">
@@ -1075,7 +1394,7 @@ export default function FullProfilePage() {
             </div>
 
             {data?.my_review ? (
-              <div className="bg-slate-50/80 rounded-2xl p-5 border border-slate-200/75 space-y-4">
+              <div className="bg-slate-50/80 rounded-2xl p-4 sm:p-5 border border-slate-200/75 space-y-4">
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   <div className="bg-white p-3.5 rounded-xl border border-slate-200/80 text-center">
                     <div className="text-[11px] font-semibold text-slate-500">
@@ -1083,17 +1402,29 @@ export default function FullProfilePage() {
                     </div>
                     <div className="text-lg font-bold text-slate-950 mt-1 inline-flex items-center gap-1 tabular-nums">
                       {data.my_review.rating}
-                      <Star size={15} weight="fill" className="text-amber-400" />
+                      <Star
+                        size={15}
+                        weight="fill"
+                        className="text-amber-400"
+                      />
                     </div>
                   </div>
                   <div className="bg-white p-3.5 rounded-xl border border-slate-200/80 text-center">
                     <div className="text-[11px] font-semibold text-slate-500 inline-flex items-center gap-1">
-                      <Books size={13} weight="duotone" className="text-blue-600" />
+                      <Books
+                        size={13}
+                        weight="duotone"
+                        className="text-blue-600"
+                      />
                       Books
                     </div>
                     <div className="text-lg font-bold text-slate-950 mt-1 flex items-center justify-center gap-1 tabular-nums">
                       {data.my_review.books_rating}
-                      <Star size={15} weight="fill" className="text-amber-400" />
+                      <Star
+                        size={15}
+                        weight="fill"
+                        className="text-amber-400"
+                      />
                     </div>
                   </div>
                   <div className="bg-white p-3.5 rounded-xl border border-slate-200/80 text-center">
@@ -1107,7 +1438,11 @@ export default function FullProfilePage() {
                     </div>
                     <div className="text-lg font-bold text-slate-950 mt-1 flex items-center justify-center gap-1 tabular-nums">
                       {data.my_review.notes_rating}
-                      <Star size={15} weight="fill" className="text-amber-400" />
+                      <Star
+                        size={15}
+                        weight="fill"
+                        className="text-amber-400"
+                      />
                     </div>
                   </div>
                   <div className="bg-white p-3.5 rounded-xl border border-slate-200/80 text-center">
@@ -1121,7 +1456,11 @@ export default function FullProfilePage() {
                     </div>
                     <div className="text-lg font-bold text-slate-950 mt-1 flex items-center justify-center gap-1 tabular-nums">
                       {data.my_review.website_rating}
-                      <Star size={15} weight="fill" className="text-amber-400" />
+                      <Star
+                        size={15}
+                        weight="fill"
+                        className="text-amber-400"
+                      />
                     </div>
                   </div>
                 </div>
@@ -1156,8 +1495,8 @@ export default function FullProfilePage() {
                   <Star size={20} weight="duotone" />
                 </div>
                 <p className="text-xs font-semibold text-slate-500">
-                  Aapne abhi tak BodhSetu ko rate nahi kiya hai. +20 reward points
-                  paane ke liye apna review submit karein.
+                  Aapne abhi tak BodhSetu ko rate nahi kiya hai. +20 reward
+                  points paane ke liye apna review submit karein.
                 </p>
               </div>
             )}

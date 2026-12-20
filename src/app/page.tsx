@@ -2191,6 +2191,38 @@ export default function DashboardPage() {
                     Profile details, Wishlist, Saved Books, Study History aur
                     Membership status ek jagah dekhein.
                   </p>
+                  <a
+                  href="/topics/creator-studio"
+                  className="mt-2.5 w-full flex items-center justify-between bg-white hover:bg-slate-50 border border-slate-200/90 text-slate-900 rounded-xl py-2.5 px-3.5 transition active:scale-[0.99]"
+                >
+                  <span className="flex items-center gap-2.5 text-left min-w-0">
+                    <span className="w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-200/80 text-emerald-800 flex items-center justify-center shrink-0">
+                      <svg
+                        width="14"
+                        height="14"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M12 20h9" />
+                        <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+                      </svg>
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block text-xs font-bold text-slate-950 leading-tight">
+                        Creator Studio
+                      </span>
+                      <span className="block text-[10px] font-medium text-slate-500 truncate mt-0.5">
+                        Write guides · 70% AdSense UPI
+                      </span>
+                    </span>
+                  </span>
+                  <ArrowRight size={14} weight="bold" className="text-slate-400 shrink-0" />
+                </a>
                 </div>
 
                 <div className="flex flex-col gap-2 border-t border-slate-100 pt-3.5">
