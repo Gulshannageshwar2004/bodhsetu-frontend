@@ -8,6 +8,7 @@ import {
   ArrowRight,
   ArrowUpRight,
   ArrowsClockwise,
+  BookOpen,
   Books,
   CalendarBlank,
   Camera,
@@ -52,6 +53,7 @@ import {
 import AdminAnalyticsView from "../../components/AdminAnalyticsView";
 import AdminReviewsPanel from "../../components/AdminReviewsPanel";
 import AdminTeamMembersPanel from "../../components/AdminTeamMembersPanel";
+import AdminTopicsPanel, { AdminTopicsStats } from "../../components/AdminTopicsPanel";
 import BranchMultiSelect from "../../components/BranchMultiSelect";
 import UploadProgressBar from "../../components/UploadProgressBar";
 import { uploadWithProgress, UploadProgressState } from "../../utils/uploadWithProgress";
@@ -196,6 +198,7 @@ type AdminTab =
   | "books"
   | "notes"
   | "pyqs"
+  | "topics"
   | "users"
   | "members"
   | "reviews"
@@ -253,7 +256,6 @@ function matchesBranchFilter(storedRaw?: string | null, targetRaw?: string | nul
   const stored = String(storedRaw || "").trim().toLowerCase();
   if (!stored) return false;
 
-  // Degree-isolated "all" matching (prevents B.Tech 'all' from leaking into Pharmacy/MBA/Polytechnic/M.Tech/Nursing)
   const expectedGroupAll = DEGREE_ALL_TOKEN_MAP[target] || "all";
   if (expectedGroupAll === "all") {
     if (stored === "all" || stored === "all-branches" || stored === "all_branches") return true;
@@ -291,7 +293,7 @@ export default function AdminDashboardPage() {
   const router = useRouter();
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  // Midnight Ink Dark / Editorial Paper Light Theme State
+  // Obsidian Gray + Teal Theme State
   const [adminTheme, setAdminTheme] = useState<"dark" | "light">("dark");
   const [selectedStudentEmail, setSelectedStudentEmail] = useState<string | null>(null);
   const [apiStatus, setApiStatus] = useState<"checking" | "online" | "degraded">("checking");
@@ -341,6 +343,13 @@ export default function AdminDashboardPage() {
   const [users, setUsers] = useState<any[]>([]);
   const [membersCount, setMembersCount] = useState<number>(0);
   const [reviewsCount, setReviewsCount] = useState<number>(0);
+  const [topicsStats, setTopicsStats] = useState<AdminTopicsStats>({
+    pending: 0,
+    published: 0,
+    total: 0,
+    creators: 0,
+    pendingPayoutInr: 0,
+  });
   const [isLoadingData, setIsLoadingData] = useState(false);
 
   // Tab Filters
@@ -428,6 +437,13 @@ export default function AdminDashboardPage() {
     setUsers([]);
     setMembersCount(0);
     setReviewsCount(0);
+    setTopicsStats({
+      pending: 0,
+      published: 0,
+      total: 0,
+      creators: 0,
+      pendingPayoutInr: 0,
+    });
     setSelectedStudentEmail(null);
     setConfirmState(null);
     setShowBookModal(false);
@@ -539,6 +555,67 @@ export default function AdminDashboardPage() {
     toast.success("Signed out safely.");
   };
 
+  // Background Topics Badge Sync (non-blocking, dual-token safe)
+  const syncTopicsSummary = useCallback(async (token: string) => {
+    const fetchWithFallback = async (path: string) => {
+      let res = await fetch(`${API_BASE}${path}`, {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
+      }).catch(() => null);
+      if (res && (res.status === 401 || res.status === 403)) {
+        let oauthTok: string | null = null;
+        try {
+          oauthTok = localStorage.getItem("bodhsetu_auth_token");
+        } catch {
+          oauthTok = null;
+        }
+        if (oauthTok && oauthTok !== token) {
+          res = await fetch(`${API_BASE}${path}`, {
+            headers: { Authorization: `Bearer ${oauthTok}` },
+            cache: "no-store",
+          }).catch(() => null);
+        }
+      }
+      return res;
+    };
+
+    try {
+      const [queueRes, allRes, creatorsRes, payoutsRes] = await Promise.all([
+        fetchWithFallback("/api/admin/articles/review-queue"),
+        fetchWithFallback("/api/admin/articles/all?limit=150"),
+        fetchWithFallback("/api/admin/creators/list"),
+        fetchWithFallback("/api/admin/payouts/pending"),
+      ]);
+
+      if (!queueRes?.ok && !allRes?.ok) return;
+
+      const [qData, aData, cData, pData] = await Promise.all([
+        queueRes?.ok ? queueRes.json().catch(() => null) : Promise.resolve(null),
+        allRes?.ok ? allRes.json().catch(() => null) : Promise.resolve(null),
+        creatorsRes?.ok ? creatorsRes.json().catch(() => null) : Promise.resolve(null),
+        payoutsRes?.ok ? payoutsRes.json().catch(() => null) : Promise.resolve(null),
+      ]);
+
+      const queueArr = Array.isArray(qData?.queue) ? qData.queue : [];
+      const allArr = Array.isArray(aData?.articles) ? aData.articles : [];
+      const creatorsArr = Array.isArray(cData?.creators) ? cData.creators : [];
+      const payoutsArr = Array.isArray(pData?.pending_payouts) ? pData.pending_payouts : [];
+
+      setTopicsStats({
+        pending: queueArr.length,
+        published: allArr.filter((g: any) => g.status === "published").length,
+        total: allArr.length,
+        creators: creatorsArr.length,
+        pendingPayoutInr: payoutsArr.reduce(
+          (sum: number, p: any) => sum + (Number(p.creator_share_70_inr) || 0),
+          0
+        ),
+      });
+    } catch {
+      // Ignore silent background sync errors
+    }
+  }, []);
+
   // 2. Role-Aware Live Data Fetcher
   const loadAllAdminData = useCallback(
     async (token: string, role: StaffRole) => {
@@ -570,7 +647,9 @@ export default function AdminDashboardPage() {
           return;
         }
 
-        // Super Admin: load full console data
+        // Super Admin: load full console data + non-blocking Topics badge stats
+        syncTopicsSummary(token);
+
         const [ovRes, booksRes, notesRes, pyqsRes, usersRes, reviewsRes, membersRes] =
           await Promise.all([
             fetch(`${API_BASE}/api/admin/overview`, { headers, cache: "no-store" }),
@@ -624,7 +703,7 @@ export default function AdminDashboardPage() {
         setIsLoadingData(false);
       }
     },
-    [clearSessionState]
+    [clearSessionState, syncTopicsSummary]
   );
 
   useEffect(() => {
@@ -713,8 +792,8 @@ export default function AdminDashboardPage() {
             ? "bg-amber-500/15 text-amber-400 border-amber-500/25"
             : "bg-amber-50 text-amber-700 border-amber-200/80"
           : isDark
-          ? "bg-blue-500/15 text-blue-400 border-blue-500/25"
-          : "bg-blue-50 text-blue-700 border-blue-200/80",
+          ? "bg-teal-500/15 text-teal-400 border-teal-500/25"
+          : "bg-teal-50 text-[#00796B] border-teal-200/80",
         text: u.is_premium
           ? `Premium Student: ${u.name} (${u.downloads} downloads)`
           : `Registered Student: ${u.name} (${u.downloads} downloads)`,
@@ -739,8 +818,8 @@ export default function AdminDashboardPage() {
       feed.push({
         Icon: Books,
         badgeCls: isDark
-          ? "bg-slate-800 text-blue-300 border-slate-700"
-          : "bg-slate-100 text-slate-700 border-slate-200",
+          ? "bg-zinc-800 text-teal-300 border-zinc-700"
+          : "bg-[#F2F2EE] text-[#141413] border-[#E4E4E0]",
         text: `Free Book: ${b.title}`,
         tag: b.category || "Book",
       });
@@ -748,7 +827,7 @@ export default function AdminDashboardPage() {
     return feed.slice(0, 6);
   }, [users, notes, books, isDark]);
 
-  // Filtered Lists for Tabs (Degree-Isolated Multi-Branch Token Matching)
+  // Filtered Lists for Tabs
   const filteredBooks = useMemo(() => {
     const q = bookSearch.trim().toLowerCase();
     if (!q) return books;
@@ -1245,28 +1324,28 @@ export default function AdminDashboardPage() {
 
   const collegeNameById = (id: string) => MP_COLLEGES.find((c) => c.id === id)?.name || id;
 
-  // BodhSetu Cohesive Theme Tokens (Midnight Ink Dark / Editorial Paper Light)
+  // BodhSetu Cohesive Obsidian Gray + Teal Theme Tokens
   const cardCls = isDark
-    ? "bg-[#121929] border-slate-800/90 text-slate-100"
-    : "bg-white border-slate-200/85 text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.04)]";
-  const headingCls = isDark ? "text-slate-50" : "text-slate-950";
-  const subTextCls = isDark ? "text-slate-400" : "text-slate-500";
+    ? "bg-[#14171C] border-[#22252B] text-zinc-100"
+    : "bg-white border-[#E4E4E0] text-[#141413]";
+  const headingCls = isDark ? "text-zinc-50" : "text-[#141413]";
+  const subTextCls = isDark ? "text-zinc-400" : "text-[#6B6B66]";
   const inputCls = isDark
-    ? "bg-[#0A0F1C] border-slate-700/80 text-slate-100 placeholder:text-slate-500 focus:border-blue-500"
-    : "bg-slate-50/80 border-slate-200 text-slate-800 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white";
+    ? "bg-[#0D0F12] border-[#262A32] text-zinc-100 placeholder:text-zinc-500 focus:border-teal-500"
+    : "bg-[#FAFAF8] border-[#E4E4E0] text-[#141413] placeholder:text-[#9A9A93] focus:border-[#00796B] focus:bg-white";
   const modalBoxCls = isDark
-    ? "bg-[#121929] border border-slate-800 text-slate-100"
-    : "bg-white border border-slate-200 text-slate-900";
+    ? "bg-[#14171C] border border-[#262A32] text-zinc-100"
+    : "bg-white border border-[#E4E4E0] text-[#141413]";
   const modalInputCls = isDark
-    ? "bg-[#0A0F1C] border-slate-700/80 text-slate-100 placeholder:text-slate-500 focus:border-blue-500"
-    : "bg-white border-slate-200 text-slate-900 placeholder:text-slate-400 focus:border-blue-600";
+    ? "bg-[#0D0F12] border-[#262A32] text-zinc-100 placeholder:text-zinc-500 focus:border-teal-500"
+    : "bg-white border-[#E4E4E0] text-[#141413] placeholder:text-[#9A9A93] focus:border-[#00796B]";
 
   // ======= LOADING SCREEN =======
   if (authChecking) {
     return (
-      <div className="min-h-screen bg-[#090D16] flex flex-col items-center justify-center p-4 text-slate-100">
-        <div className="animate-spin rounded-full h-9 w-9 border-2 border-slate-800 border-t-blue-500 mb-3" />
-        <p className="text-xs font-semibold text-slate-400 tracking-wide">
+      <div className="min-h-screen bg-[#0B0C0E] flex flex-col items-center justify-center p-4 text-zinc-100">
+        <div className="animate-spin rounded-full h-9 w-9 border-2 border-zinc-800 border-t-teal-500 mb-3" />
+        <p className="text-xs font-semibold text-zinc-400 tracking-wide">
           Verifying staff session...
         </p>
       </div>
@@ -1276,18 +1355,17 @@ export default function AdminDashboardPage() {
   // ======= DEDICATED ADMIN / TEAM LOGIN SCREEN =======
   if (!adminToken) {
     return (
-      <div className="min-h-screen bg-[#090D16] flex items-center justify-center p-4 relative overflow-hidden">
-        {/* Subtle Brand Ambient Glow */}
-        <div className="pointer-events-none absolute -top-40 left-1/2 -translate-x-1/2 w-[520px] h-[520px] rounded-full bg-blue-600/10 blur-3xl" />
+      <div className="min-h-screen bg-[#0B0C0E] flex items-center justify-center p-4 relative overflow-hidden">
+        <div className="pointer-events-none absolute -top-44 left-1/2 -translate-x-1/2 w-[500px] h-[500px] rounded-full bg-teal-600/10 blur-3xl" />
 
-        <div className="w-full max-w-md bg-[#121929] rounded-2xl shadow-2xl p-7 sm:p-8 border border-slate-800 relative z-10">
+        <div className="w-full max-w-md bg-[#14171C] rounded-2xl shadow-2xl p-7 sm:p-8 border border-[#22252B] relative z-10">
           <div className="text-center mb-6">
             <div className="w-14 h-14 rounded-2xl mx-auto mb-3.5 overflow-hidden ring-1 ring-white/10 shadow-lg">
               <img src="/icon.png" alt="BodhSetu" className="w-full h-full object-cover" />
             </div>
 
             <h1 className="text-xl font-bold text-white tracking-tight">BodhSetu Staff Console</h1>
-            <p className="text-xs font-medium text-slate-400 mt-1">
+            <p className="text-xs font-medium text-zinc-400 mt-1">
               Super Admin &amp; Authorized PYQ Team Access
             </p>
           </div>
@@ -1301,7 +1379,7 @@ export default function AdminDashboardPage() {
 
           <form onSubmit={handleAdminLogin} className="space-y-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+              <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
                 Staff / Admin Email
               </label>
               <input
@@ -1311,12 +1389,12 @@ export default function AdminDashboardPage() {
                 onChange={(e) => setLoginEmail(e.target.value)}
                 placeholder="name@bodhsetu.in"
                 autoComplete="username"
-                className="w-full bg-[#0A0F1C] border border-slate-700/90 rounded-xl px-3.5 py-2.5 text-sm font-medium text-white placeholder:text-slate-500 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition"
+                className="w-full bg-[#0D0F12] border border-[#262A32] rounded-xl px-3.5 py-2.5 text-sm font-medium text-white placeholder:text-zinc-500 outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 transition"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+              <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
                 Password
               </label>
               <div className="relative">
@@ -1327,13 +1405,13 @@ export default function AdminDashboardPage() {
                   onChange={(e) => setLoginPassword(e.target.value)}
                   placeholder="Enter staff password"
                   autoComplete="current-password"
-                  className="w-full bg-[#0A0F1C] border border-slate-700/90 rounded-xl px-3.5 py-2.5 pr-11 text-sm font-medium text-white placeholder:text-slate-500 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition"
+                  className="w-full bg-[#0D0F12] border border-[#262A32] rounded-xl px-3.5 py-2.5 pr-11 text-sm font-medium text-white placeholder:text-zinc-500 outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 transition"
                 />
                 <button
                   type="button"
                   aria-label={showPassword ? "Hide password" : "Show password"}
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 transition cursor-pointer"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-200 transition cursor-pointer"
                 >
                   {showPassword ? <EyeSlash size={17} /> : <Eye size={17} />}
                 </button>
@@ -1343,18 +1421,18 @@ export default function AdminDashboardPage() {
             <button
               type="submit"
               disabled={isLoggingIn}
-              className="w-full bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white font-semibold py-2.5 rounded-xl text-sm transition cursor-pointer inline-flex items-center justify-center gap-2 shadow-sm"
+              className="w-full bg-[#00796B] hover:bg-[#00695C] disabled:opacity-60 text-white font-semibold py-2.5 rounded-xl text-sm transition cursor-pointer inline-flex items-center justify-center gap-2"
             >
               <LockSimple size={16} weight="bold" />
               {isLoggingIn ? "Verifying..." : "Sign in to Console"}
             </button>
           </form>
 
-          <div className="mt-6 pt-4 border-t border-slate-800 text-center">
+          <div className="mt-6 pt-4 border-t border-[#22252B] text-center">
             <button
               type="button"
               onClick={() => router.push("/")}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-400 hover:text-blue-400 transition cursor-pointer"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-400 hover:text-teal-400 transition cursor-pointer"
             >
               <ArrowLeft size={13} weight="bold" />
               Back to Student Website
@@ -1365,21 +1443,40 @@ export default function AdminDashboardPage() {
     );
   }
 
-  // ======= ROLE-SCOPED SIDEBAR MENU ITEMS =======
-  const navItems: { id: AdminTab; label: string; Icon: IconComponent; badge?: number }[] =
-    isSuperAdmin
-      ? [
-          { id: "dashboard", label: "Dashboard", Icon: House },
-          { id: "books", label: "Free Books", Icon: Books, badge: books.length },
-          { id: "notes", label: "Branch Notes", Icon: FileText, badge: notes.length },
-          { id: "pyqs", label: "PYQ Papers", Icon: ClipboardText, badge: pyqs.length },
-          { id: "users", label: "Students & Plans", Icon: Users, badge: users.length },
-          { id: "members", label: "Team Members", Icon: ShieldCheck, badge: membersCount },
-          { id: "reviews", label: "Student Reviews", Icon: Star, badge: reviewsCount },
-          { id: "analytics", label: "Analytics", Icon: ChartBar },
-          { id: "settings", label: "Admin Profile", Icon: GearSix },
-        ]
-      : [{ id: "pyqs", label: "PYQ Papers", Icon: ClipboardText, badge: pyqs.length }];
+  // ======= ROLE-SCOPED GROUPED SIDEBAR MENU ITEMS =======
+  type SidebarItem = {
+    id: AdminTab;
+    label: string;
+    Icon: IconComponent;
+    badge?: number;
+    badgeTone?: "amber" | "neutral";
+  };
+
+  const libraryNavItems: SidebarItem[] = isSuperAdmin
+    ? [
+        { id: "dashboard", label: "Dashboard", Icon: House },
+        { id: "books", label: "Free Books", Icon: Books, badge: books.length },
+        { id: "notes", label: "Branch Notes", Icon: FileText, badge: notes.length },
+        { id: "pyqs", label: "PYQ Papers", Icon: ClipboardText, badge: pyqs.length },
+        {
+          id: "topics",
+          label: "BodhSetu Topics",
+          Icon: BookOpen,
+          badge: topicsStats.pending > 0 ? topicsStats.pending : topicsStats.published,
+          badgeTone: topicsStats.pending > 0 ? "amber" : "neutral",
+        },
+      ]
+    : [{ id: "pyqs", label: "PYQ Papers", Icon: ClipboardText, badge: pyqs.length }];
+
+  const platformNavItems: SidebarItem[] = isSuperAdmin
+    ? [
+        { id: "users", label: "Students & Plans", Icon: Users, badge: users.length },
+        { id: "members", label: "Team Members", Icon: ShieldCheck, badge: membersCount },
+        { id: "reviews", label: "Student Reviews", Icon: Star, badge: reviewsCount },
+        { id: "analytics", label: "Analytics", Icon: ChartBar },
+        { id: "settings", label: "Admin Profile", Icon: GearSix },
+      ]
+    : [];
 
   const selectTab = (tab: AdminTab) => {
     if (!isSuperAdmin && tab !== "pyqs") {
@@ -1392,29 +1489,66 @@ export default function AdminDashboardPage() {
     setGlobalSearch("");
   };
 
+  const renderSidebarButton = (item: SidebarItem) => {
+    const active = activeTab === item.id;
+    const ItemIcon = item.Icon;
+    return (
+      <button
+        key={item.id}
+        type="button"
+        onClick={() => selectTab(item.id)}
+        className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-[13px] font-semibold transition cursor-pointer border ${
+          active
+            ? "bg-teal-500/15 text-teal-300 border-teal-500/30"
+            : "text-zinc-300/85 hover:bg-white/[0.06] hover:text-white border-transparent"
+        }`}
+      >
+        <span className="flex items-center gap-2.5 min-w-0">
+          <ItemIcon
+            size={17}
+            weight={active ? "fill" : "duotone"}
+            className={active ? "text-teal-400 shrink-0" : "text-zinc-400 shrink-0"}
+          />
+          <span className="truncate">{item.label}</span>
+        </span>
+        {item.badge !== undefined && (
+          <span
+            className={`text-[10px] font-semibold px-2 py-0.5 rounded-md tabular-nums shrink-0 ${
+              item.badgeTone === "amber"
+                ? "bg-amber-500/20 text-amber-300 border border-amber-500/30"
+                : active
+                ? "bg-teal-500/25 text-teal-200"
+                : "bg-white/10 text-zinc-300"
+            }`}
+          >
+            {item.badge}
+          </span>
+        )}
+      </button>
+    );
+  };
+
   return (
     <div
       className={`min-h-screen flex transition-colors duration-200 ${
         isDark
-          ? "bs-admin-dark bg-[#090D16] text-slate-100"
-          : "bg-[#F7F8FA] text-slate-900"
+          ? "bs-admin-dark bg-[#0B0C0E] text-zinc-100"
+          : "bg-[#F7F7F5] text-[#141413]"
       }`}
     >
       {/* Mobile Sidebar Backdrop */}
       {mobileMenuOpen && (
         <div
-          className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-40 lg:hidden"
+          className="fixed inset-0 bg-black/60 backdrop-blur-sm z-40 lg:hidden"
           onClick={() => setMobileMenuOpen(false)}
         />
       )}
 
-      {/* ================= MIDNIGHT / BODHSETU NAVY SIDEBAR ================= */}
+      {/* ================= OBSIDIAN GRAY + TEAL SIDEBAR ================= */}
       <aside
-        className={`fixed lg:sticky top-0 left-0 z-50 h-screen w-64 flex flex-col justify-between transition-all duration-200 shrink-0 border-r ${
-          isDark
-            ? "bg-[#0D1321] border-slate-800/90 text-slate-100"
-            : "bg-[#0B1938] border-slate-900/20 text-white"
-        } ${mobileMenuOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"}`}
+        className={`fixed lg:sticky top-0 left-0 z-50 h-screen w-64 flex flex-col justify-between transition-all duration-200 shrink-0 border-r bg-[#0E1014] border-[#1F2228] text-zinc-100 ${
+          mobileMenuOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
+        }`}
       >
         <div className="p-4 sm:p-5 overflow-y-auto">
           {/* Brand Logo */}
@@ -1427,7 +1561,7 @@ export default function AdminDashboardPage() {
                 <h1 className="text-base font-bold tracking-tight leading-none text-white truncate">
                   BodhSetu
                 </h1>
-                <p className="text-[11px] text-slate-400 font-medium mt-1 truncate">
+                <p className="text-[11px] text-zinc-400 font-medium mt-1 truncate">
                   {isSuperAdmin ? "Admin Console" : "PYQ Uploader"}
                 </p>
               </div>
@@ -1436,21 +1570,21 @@ export default function AdminDashboardPage() {
               type="button"
               aria-label="Close navigation menu"
               onClick={() => setMobileMenuOpen(false)}
-              className="lg:hidden w-8 h-8 rounded-lg hover:bg-white/10 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer"
+              className="lg:hidden w-8 h-8 rounded-lg hover:bg-white/10 text-zinc-300 hover:text-white flex items-center justify-center cursor-pointer"
             >
               <X size={17} weight="bold" />
             </button>
           </div>
 
           {/* Theme Switcher Pill (Dark / Light) */}
-          <div className="mb-5 p-1 rounded-xl bg-white/[0.06] border border-white/10 grid grid-cols-2 gap-1">
+          <div className="mb-5 p-1 rounded-xl bg-white/[0.05] border border-white/10 grid grid-cols-2 gap-1">
             <button
               type="button"
               onClick={() => setThemeMode("dark")}
               className={`py-1.5 rounded-lg text-[11px] font-semibold transition cursor-pointer inline-flex items-center justify-center gap-1.5 ${
                 isDark
-                  ? "bg-blue-600 text-white shadow-sm"
-                  : "text-slate-300 hover:text-white"
+                  ? "bg-[#00796B] text-white"
+                  : "text-zinc-400 hover:text-white"
               }`}
             >
               <Moon size={13} weight={isDark ? "fill" : "regular"} />
@@ -1461,8 +1595,8 @@ export default function AdminDashboardPage() {
               onClick={() => setThemeMode("light")}
               className={`py-1.5 rounded-lg text-[11px] font-semibold transition cursor-pointer inline-flex items-center justify-center gap-1.5 ${
                 !isDark
-                  ? "bg-white text-slate-950 shadow-sm"
-                  : "text-slate-400 hover:text-white"
+                  ? "bg-white text-[#141413]"
+                  : "text-zinc-400 hover:text-white"
               }`}
             >
               <Sun size={13} weight={!isDark ? "fill" : "regular"} />
@@ -1470,72 +1604,42 @@ export default function AdminDashboardPage() {
             </button>
           </div>
 
-          {/* Nav Links */}
-          <nav className="space-y-1">
-            {navItems.map((item) => {
-              const active = activeTab === item.id;
-              const ItemIcon = item.Icon;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => selectTab(item.id)}
-                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-[13px] font-semibold transition cursor-pointer border ${
-                    active
-                      ? isDark
-                        ? "bg-blue-600/15 text-blue-300 border-blue-500/30"
-                        : "bg-blue-600 text-white border-blue-500/40 shadow-sm"
-                      : "text-slate-300/85 hover:bg-white/[0.07] hover:text-white border-transparent"
-                  }`}
-                >
-                  <span className="flex items-center gap-2.5">
-                    <ItemIcon
-                      size={17}
-                      weight={active ? "fill" : "duotone"}
-                      className={active ? (isDark ? "text-blue-400" : "text-white") : "text-slate-400"}
-                    />
-                    {item.label}
-                  </span>
-                  {item.badge !== undefined && (
-                    <span
-                      className={`text-[10px] font-semibold px-2 py-0.5 rounded-md tabular-nums ${
-                        active
-                          ? isDark
-                            ? "bg-blue-500/25 text-blue-200"
-                            : "bg-white/20 text-white"
-                          : "bg-white/10 text-slate-300"
-                      }`}
-                    >
-                      {item.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
+          {/* Library Navigation Group */}
+          <div className="space-y-1">
+            <p className="px-3 pb-1 text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+              Library
+            </p>
+            <nav className="space-y-1">{libraryNavItems.map(renderSidebarButton)}</nav>
+          </div>
+
+          {/* Platform Navigation Group */}
+          {platformNavItems.length > 0 && (
+            <div className="mt-5 space-y-1">
+              <p className="px-3 pb-1 text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                Platform
+              </p>
+              <nav className="space-y-1">{platformNavItems.map(renderSidebarButton)}</nav>
+            </div>
+          )}
 
           {/* Direct Student Website Link */}
           <div className="mt-5 pt-4 border-t border-white/10">
             <button
               type="button"
               onClick={() => router.push("/")}
-              className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold text-slate-300 hover:bg-white/[0.07] hover:text-white transition cursor-pointer"
+              className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold text-zinc-300 hover:bg-white/[0.06] hover:text-white transition cursor-pointer"
             >
               <span className="inline-flex items-center gap-2.5">
-                <Globe size={16} weight="duotone" className="text-blue-400" />
+                <Globe size={16} weight="duotone" className="text-teal-400" />
                 Student Website
               </span>
-              <ArrowUpRight size={13} weight="bold" className="text-slate-400" />
+              <ArrowUpRight size={13} weight="bold" className="text-zinc-400" />
             </button>
           </div>
         </div>
 
         {/* Bottom Live API Status + Staff Card + Logout */}
-        <div
-          className={`p-4 border-t border-white/10 space-y-3 ${
-            isDark ? "bg-[#090D16]" : "bg-[#08132B]"
-          }`}
-        >
+        <div className="p-4 border-t border-white/10 space-y-3 bg-[#090B0E]">
           {/* Real Live API Health Badge */}
           <div
             className={`flex items-center justify-between px-3 py-2 rounded-xl border ${
@@ -1560,7 +1664,7 @@ export default function AdminDashboardPage() {
                 ? "API Degraded"
                 : "Operational"}
             </span>
-            <span className="text-[10px] font-medium text-slate-400 tabular-nums">
+            <span className="text-[10px] font-medium text-zinc-400 tabular-nums">
               {lastSyncedAt || "Live"}
             </span>
           </div>
@@ -1588,7 +1692,7 @@ export default function AdminDashboardPage() {
           <button
             type="button"
             onClick={handleAdminLogout}
-            className="w-full bg-white/[0.08] hover:bg-red-600 text-slate-100 hover:text-white text-xs font-semibold py-2 rounded-xl transition flex items-center justify-center gap-2 cursor-pointer"
+            className="w-full bg-white/[0.07] hover:bg-red-600 text-zinc-100 hover:text-white text-xs font-semibold py-2 rounded-xl transition flex items-center justify-center gap-2 cursor-pointer"
           >
             <SignOut size={14} weight="bold" />
             Sign Out
@@ -1602,8 +1706,8 @@ export default function AdminDashboardPage() {
         <header
           className={`sticky top-0 z-30 backdrop-blur-md border-b px-4 md:px-7 py-3 transition-colors ${
             isDark
-              ? "bg-[#0D1321]/90 border-slate-800/90"
-              : "bg-white/95 border-slate-200/85"
+              ? "bg-[#0E1014]/90 border-[#22252B]"
+              : "bg-white/95 border-[#E4E4E0]"
           }`}
         >
           <div className="flex items-center justify-between gap-3">
@@ -1614,7 +1718,7 @@ export default function AdminDashboardPage() {
                 aria-label="Open navigation menu"
                 onClick={() => setMobileMenuOpen(true)}
                 className={`lg:hidden w-9 h-9 rounded-xl flex items-center justify-center cursor-pointer ${
-                  isDark ? "bg-slate-800 text-slate-200" : "bg-slate-100 text-slate-700"
+                  isDark ? "bg-[#181B22] text-zinc-200" : "bg-[#EFEFEC] text-[#141413]"
                 }`}
               >
                 <List size={19} weight="bold" />
@@ -1624,7 +1728,7 @@ export default function AdminDashboardPage() {
                 <MagnifyingGlass
                   size={15}
                   weight="bold"
-                  className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
+                  className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400"
                 />
                 <input
                   ref={searchInputRef}
@@ -1643,7 +1747,7 @@ export default function AdminDashboardPage() {
                     type="button"
                     aria-label="Clear search"
                     onClick={() => setGlobalSearch("")}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 cursor-pointer"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-200 cursor-pointer"
                   >
                     <X size={14} weight="bold" />
                   </button>
@@ -1651,8 +1755,8 @@ export default function AdminDashboardPage() {
                   <kbd
                     className={`hidden sm:inline-flex items-center absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
                       isDark
-                        ? "bg-slate-800/90 border-slate-700 text-slate-400"
-                        : "bg-white border-slate-200 text-slate-400"
+                        ? "bg-[#14171C] border-[#262A32] text-zinc-400"
+                        : "bg-white border-[#E4E4E0] text-[#7A7A74]"
                     }`}
                   >
                     Ctrl K
@@ -1664,15 +1768,15 @@ export default function AdminDashboardPage() {
                   <div
                     className={`absolute top-12 left-0 right-0 rounded-2xl shadow-2xl border p-2.5 z-50 max-h-80 overflow-y-auto space-y-1 ${
                       isDark
-                        ? "bg-[#121929] border-slate-700 text-slate-100"
-                        : "bg-white border-slate-200 text-slate-800"
+                        ? "bg-[#14171C] border-[#262A32] text-zinc-100"
+                        : "bg-white border-[#E4E4E0] text-[#141413]"
                     }`}
                   >
                     {globalResults.books.length === 0 &&
                       globalResults.notes.length === 0 &&
                       globalResults.pyqs.length === 0 &&
                       globalResults.users.length === 0 && (
-                        <p className="text-xs text-slate-400 font-medium text-center py-4">
+                        <p className="text-xs text-zinc-400 font-medium text-center py-4">
                           No matching records found.
                         </p>
                       )}
@@ -1687,16 +1791,16 @@ export default function AdminDashboardPage() {
                             selectTab("users");
                           }}
                           className={`w-full text-left px-3 py-2 rounded-xl flex items-center justify-between text-xs cursor-pointer ${
-                            isDark ? "hover:bg-slate-800" : "hover:bg-slate-50"
+                            isDark ? "hover:bg-[#1C2028]" : "hover:bg-[#F7F7F5]"
                           }`}
                         >
                           <span className="font-semibold truncate inline-flex items-center gap-2">
-                            <User size={14} weight="duotone" className="text-blue-500 shrink-0" />
+                            <User size={14} weight="duotone" className="text-teal-500 shrink-0" />
                             <span className="truncate">
                               {u.name} ({u.email})
                             </span>
                           </span>
-                          <span className="text-[10px] font-semibold text-blue-500 shrink-0 ml-2">
+                          <span className="text-[10px] font-semibold text-teal-500 shrink-0 ml-2">
                             {u.is_premium ? "Premium" : "Free"}
                           </span>
                         </button>
@@ -1711,7 +1815,7 @@ export default function AdminDashboardPage() {
                             selectTab("notes");
                           }}
                           className={`w-full text-left px-3 py-2 rounded-xl flex items-center justify-between text-xs cursor-pointer ${
-                            isDark ? "hover:bg-slate-800" : "hover:bg-slate-50"
+                            isDark ? "hover:bg-[#1C2028]" : "hover:bg-[#F7F7F5]"
                           }`}
                         >
                           <span className="font-semibold truncate inline-flex items-center gap-2">
@@ -1722,7 +1826,7 @@ export default function AdminDashboardPage() {
                             />
                             <span className="truncate">{n.title}</span>
                           </span>
-                          <span className="text-[10px] font-semibold text-slate-400 shrink-0 ml-2">
+                          <span className="text-[10px] font-semibold text-zinc-400 shrink-0 ml-2">
                             {formatBranchBadge(n.branch)}
                           </span>
                         </button>
@@ -1737,14 +1841,14 @@ export default function AdminDashboardPage() {
                             selectTab("books");
                           }}
                           className={`w-full text-left px-3 py-2 rounded-xl flex items-center justify-between text-xs cursor-pointer ${
-                            isDark ? "hover:bg-slate-800" : "hover:bg-slate-50"
+                            isDark ? "hover:bg-[#1C2028]" : "hover:bg-[#F7F7F5]"
                           }`}
                         >
                           <span className="font-semibold truncate inline-flex items-center gap-2">
-                            <Books size={14} weight="duotone" className="text-blue-500 shrink-0" />
+                            <Books size={14} weight="duotone" className="text-teal-500 shrink-0" />
                             <span className="truncate">{b.title}</span>
                           </span>
-                          <span className="text-[10px] font-semibold text-slate-400 shrink-0 ml-2">
+                          <span className="text-[10px] font-semibold text-zinc-400 shrink-0 ml-2">
                             {b.category}
                           </span>
                         </button>
@@ -1758,7 +1862,7 @@ export default function AdminDashboardPage() {
                           selectTab("pyqs");
                         }}
                         className={`w-full text-left px-3 py-2 rounded-xl flex items-center justify-between text-xs cursor-pointer ${
-                          isDark ? "hover:bg-slate-800" : "hover:bg-slate-50"
+                          isDark ? "hover:bg-[#1C2028]" : "hover:bg-[#F7F7F5]"
                         }`}
                       >
                         <span className="font-semibold truncate inline-flex items-center gap-2">
@@ -1787,8 +1891,8 @@ export default function AdminDashboardPage() {
                 title={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
                 className={`w-9 h-9 rounded-xl flex items-center justify-center border transition cursor-pointer ${
                   isDark
-                    ? "bg-[#121929] hover:bg-slate-800 border-slate-700/80 text-amber-400"
-                    : "bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700"
+                    ? "bg-[#14171C] hover:bg-[#1C2028] border-[#262A32] text-amber-400"
+                    : "bg-[#FAFAF8] hover:bg-[#EFEFEC] border-[#E4E4E0] text-[#141413]"
                 }`}
               >
                 {isDark ? <Sun size={16} weight="duotone" /> : <Moon size={16} weight="duotone" />}
@@ -1800,8 +1904,8 @@ export default function AdminDashboardPage() {
                 title="Refresh Live Data"
                 className={`w-9 h-9 rounded-xl flex items-center justify-center border transition cursor-pointer ${
                   isDark
-                    ? "bg-[#121929] hover:bg-slate-800 border-slate-700/80 text-slate-300"
-                    : "bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700"
+                    ? "bg-[#14171C] hover:bg-[#1C2028] border-[#262A32] text-zinc-300"
+                    : "bg-[#FAFAF8] hover:bg-[#EFEFEC] border-[#E4E4E0] text-[#141413]"
                 }`}
               >
                 <ArrowsClockwise
@@ -1817,11 +1921,11 @@ export default function AdminDashboardPage() {
                   onClick={() => selectTab("settings")}
                   className={`flex items-center gap-2 pl-1.5 pr-3 py-1.5 rounded-xl border transition cursor-pointer ${
                     isDark
-                      ? "bg-[#121929] hover:bg-slate-800 border-slate-700/80 text-slate-100"
-                      : "bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800"
+                      ? "bg-[#14171C] hover:bg-[#1C2028] border-[#262A32] text-zinc-100"
+                      : "bg-[#FAFAF8] hover:bg-[#EFEFEC] border-[#E4E4E0] text-[#141413]"
                   }`}
                 >
-                  <div className="w-6 h-6 rounded-lg bg-blue-600 text-white flex items-center justify-center text-xs font-bold overflow-hidden">
+                  <div className="w-6 h-6 rounded-lg bg-[#00796B] text-white flex items-center justify-center text-xs font-bold overflow-hidden">
                     {adminAvatar ? (
                       <img src={adminAvatar} alt="Admin" className="w-full h-full object-cover" />
                     ) : (
@@ -1834,11 +1938,11 @@ export default function AdminDashboardPage() {
                 <div
                   className={`flex items-center gap-2 pl-1.5 pr-3 py-1.5 rounded-xl border ${
                     isDark
-                      ? "bg-blue-950/50 border-blue-500/30 text-blue-200"
-                      : "bg-blue-50 border-blue-200 text-blue-800"
+                      ? "bg-teal-950/40 border-teal-500/30 text-teal-200"
+                      : "bg-teal-50 border-teal-200 text-[#00796B]"
                   }`}
                 >
-                  <div className="w-6 h-6 rounded-lg bg-blue-600 text-white flex items-center justify-center text-xs font-bold">
+                  <div className="w-6 h-6 rounded-lg bg-[#00796B] text-white flex items-center justify-center text-xs font-bold">
                     {(staffDisplayName || adminEmail || "M").charAt(0).toUpperCase()}
                   </div>
                   <span className="hidden sm:inline text-xs font-semibold">PYQ Member</span>
@@ -1872,14 +1976,14 @@ export default function AdminDashboardPage() {
                     </span>
                   </div>
                   <p className={`text-xs sm:text-sm font-medium mt-0.5 ${subTextCls}`}>
-                    Overview of content, students, and revenue across BodhSetu.
+                    Overview of content, creator study guides, students, and revenue across BodhSetu.
                   </p>
                 </div>
 
                 <div
                   className={`inline-flex items-center gap-2.5 px-3.5 py-2 rounded-xl border self-start sm:self-auto ${cardCls}`}
                 >
-                  <CalendarBlank size={18} weight="duotone" className="text-blue-500" />
+                  <CalendarBlank size={18} weight="duotone" className="text-teal-500" />
                   <div>
                     <p className={`text-xs font-bold leading-none ${headingCls}`}>
                       {todayLabel.date}
@@ -1891,23 +1995,55 @@ export default function AdminDashboardPage() {
                 </div>
               </div>
 
+              {/* Action-First Pending Review Alert Banner (Auto-hides when 0 pending) */}
+              {topicsStats.pending > 0 && (
+                <div
+                  className={`rounded-2xl border px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                    isDark
+                      ? "bg-amber-500/10 border-amber-500/25 text-amber-200"
+                      : "bg-amber-50 border-amber-200 text-amber-950"
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 text-xs font-semibold">
+                    <WarningCircle
+                      size={18}
+                      weight="duotone"
+                      className="text-amber-500 shrink-0"
+                    />
+                    <span>
+                      {topicsStats.pending} creator study{" "}
+                      {topicsStats.pending === 1 ? "guide is" : "guides are"} awaiting editorial
+                      review in BodhSetu Topics.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => selectTab("topics")}
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer shrink-0 self-start sm:self-auto ${
+                      isDark
+                        ? "bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/30"
+                        : "bg-amber-600 hover:bg-amber-700 text-white"
+                    }`}
+                  >
+                    <span>Review Queue</span>
+                    <ArrowRight size={13} weight="bold" />
+                  </button>
+                </div>
+              )}
+
               {/* 4 Clean KPI Cards */}
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
                 <button
                   type="button"
                   onClick={() => selectTab("notes")}
-                  className={`p-5 rounded-2xl border text-left transition cursor-pointer flex items-start justify-between gap-3 hover:border-blue-500/50 ${cardCls}`}
+                  className={`p-5 rounded-2xl border text-left transition cursor-pointer flex items-start justify-between gap-3 hover:border-teal-500/50 ${cardCls}`}
                 >
                   <div>
                     <p className={`text-xs font-semibold ${subTextCls}`}>Total PDFs Live</p>
                     <h3 className={`text-2xl md:text-3xl font-bold tabular-nums mt-1 ${headingCls}`}>
                       {isLoadingData ? "—" : totalPdfs}
                     </h3>
-                    <p
-                      className={`text-[11px] font-medium mt-2 ${
-                        isDark ? "text-slate-400" : "text-slate-500"
-                      }`}
-                    >
+                    <p className={`text-[11px] font-medium mt-2 ${subTextCls}`}>
                       {overview.total_books} Books · {overview.total_notes} Notes ·{" "}
                       {overview.total_pyqs} PYQs
                     </p>
@@ -1915,8 +2051,8 @@ export default function AdminDashboardPage() {
                   <div
                     className={`w-12 h-12 rounded-xl border flex items-center justify-center shrink-0 ${
                       isDark
-                        ? "bg-blue-500/10 border-blue-500/20 text-blue-400"
-                        : "bg-blue-50 border-blue-100 text-blue-600"
+                        ? "bg-teal-500/10 border-teal-500/20 text-teal-400"
+                        : "bg-teal-50 border-teal-200/70 text-[#00796B]"
                     }`}
                   >
                     <FilePdf size={22} weight="duotone" />
@@ -1945,7 +2081,7 @@ export default function AdminDashboardPage() {
                     className={`w-12 h-12 rounded-xl border flex items-center justify-center shrink-0 ${
                       isDark
                         ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-400"
-                        : "bg-emerald-50 border-emerald-100 text-emerald-600"
+                        : "bg-emerald-50 border-emerald-200/70 text-emerald-700"
                     }`}
                   >
                     <Users size={22} weight="duotone" />
@@ -1955,7 +2091,7 @@ export default function AdminDashboardPage() {
                 <button
                   type="button"
                   onClick={() => selectTab("analytics")}
-                  className={`p-5 rounded-2xl border text-left transition cursor-pointer flex items-start justify-between gap-3 hover:border-blue-500/50 ${cardCls}`}
+                  className={`p-5 rounded-2xl border text-left transition cursor-pointer flex items-start justify-between gap-3 hover:border-teal-500/50 ${cardCls}`}
                 >
                   <div>
                     <p className={`text-xs font-semibold ${subTextCls}`}>Total Downloads</p>
@@ -1964,7 +2100,7 @@ export default function AdminDashboardPage() {
                     </h3>
                     <p
                       className={`text-[11px] font-medium mt-2 ${
-                        isDark ? "text-blue-300" : "text-blue-700"
+                        isDark ? "text-teal-300" : "text-[#00796B]"
                       }`}
                     >
                       {overview.single_note_unlocks} Single Note Unlocks (₹19)
@@ -1973,8 +2109,8 @@ export default function AdminDashboardPage() {
                   <div
                     className={`w-12 h-12 rounded-xl border flex items-center justify-center shrink-0 ${
                       isDark
-                        ? "bg-slate-800 border-slate-700 text-blue-400"
-                        : "bg-slate-100 border-slate-200 text-slate-700"
+                        ? "bg-[#1B1F27] border-[#262A32] text-teal-400"
+                        : "bg-[#F2F2EE] border-[#E4E4E0] text-[#141413]"
                     }`}
                   >
                     <DownloadSimple size={22} weight="duotone" />
@@ -2006,7 +2142,7 @@ export default function AdminDashboardPage() {
                     className={`w-12 h-12 rounded-xl border flex items-center justify-center shrink-0 ${
                       isDark
                         ? "bg-amber-500/10 border-amber-500/20 text-amber-400"
-                        : "bg-amber-50 border-amber-200/80 text-amber-600"
+                        : "bg-amber-50 border-amber-200/80 text-amber-700"
                     }`}
                   >
                     <Crown size={22} weight="duotone" />
@@ -2014,41 +2150,41 @@ export default function AdminDashboardPage() {
                 </button>
               </div>
 
-              {/* Middle Grid: Content Hub (Left) + Quick Actions (Right) */}
+              {/* Middle Grid: Content Library (Left) + Quick Actions (Right) */}
               <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
-                {/* Content Hub 4 Cards */}
+                {/* Content Library 5 Tiles (Includes BodhSetu Topics) */}
                 <div className={`xl:col-span-2 p-5 sm:p-6 rounded-2xl border ${cardCls}`}>
                   <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
                     <div>
                       <h3
                         className={`text-base font-bold flex items-center gap-2 ${headingCls}`}
                       >
-                        <FolderOpen size={19} weight="duotone" className="text-blue-500" />
+                        <FolderOpen size={19} weight="duotone" className="text-teal-500" />
                         Content Library
                       </h3>
                       <p className={`text-xs mt-0.5 ${subTextCls}`}>
-                        Upload, organize, and maintain books, notes, and question papers
+                        Upload, organize, and maintain books, notes, PYQs, and topic guides
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={() => openCreateNote("premium")}
-                      className="bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold px-4 py-2 rounded-xl transition cursor-pointer inline-flex items-center gap-1.5"
+                      className="bg-[#00796B] hover:bg-[#00695C] text-white text-xs font-semibold px-4 py-2 rounded-xl transition cursor-pointer inline-flex items-center gap-1.5"
                     >
                       <CloudArrowUp size={15} weight="bold" />
                       Upload PDF
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
                     {[
                       {
                         title: "Free Books",
                         subtitle: `${books.length} books live`,
                         Icon: Books,
                         accent: isDark
-                          ? "bg-blue-500/10 text-blue-400 border-blue-500/20"
-                          : "bg-blue-50 text-blue-600 border-blue-100",
+                          ? "bg-teal-500/10 text-teal-400 border-teal-500/20"
+                          : "bg-teal-50 text-[#00796B] border-teal-200/70",
                         onClick: () => selectTab("books"),
                       },
                       {
@@ -2057,7 +2193,7 @@ export default function AdminDashboardPage() {
                         Icon: Notebook,
                         accent: isDark
                           ? "bg-amber-500/10 text-amber-400 border-amber-500/20"
-                          : "bg-amber-50 text-amber-600 border-amber-200/70",
+                          : "bg-amber-50 text-amber-700 border-amber-200/70",
                         onClick: () => {
                           setNoteTypeFilter("premium");
                           selectTab("notes");
@@ -2069,16 +2205,28 @@ export default function AdminDashboardPage() {
                         Icon: ClipboardText,
                         accent: isDark
                           ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
-                          : "bg-emerald-50 text-emerald-600 border-emerald-100",
+                          : "bg-emerald-50 text-emerald-700 border-emerald-200/70",
                         onClick: () => selectTab("pyqs"),
+                      },
+                      {
+                        title: "BodhSetu Topics",
+                        subtitle:
+                          topicsStats.pending > 0
+                            ? `${topicsStats.pending} pending · ${topicsStats.published} live`
+                            : `${topicsStats.published} guides live`,
+                        Icon: BookOpen,
+                        accent: isDark
+                          ? "bg-teal-500/15 text-teal-300 border-teal-500/30"
+                          : "bg-teal-50 text-[#00796B] border-teal-200",
+                        onClick: () => selectTab("topics"),
                       },
                       {
                         title: "Branches",
                         subtitle: `${BRANCHES.length + EXTRA_BRANCH_LIST.length} streams live`,
                         Icon: Stack,
                         accent: isDark
-                          ? "bg-slate-800 text-slate-200 border-slate-700"
-                          : "bg-slate-100 text-slate-700 border-slate-200",
+                          ? "bg-[#1B1F27] text-zinc-200 border-[#262A32]"
+                          : "bg-[#F2F2EE] text-[#141413] border-[#E4E4E0]",
                         onClick: () => selectTab("analytics"),
                       },
                     ].map((tile) => {
@@ -2088,10 +2236,10 @@ export default function AdminDashboardPage() {
                           key={tile.title}
                           type="button"
                           onClick={tile.onClick}
-                          className={`p-4 rounded-xl border text-left transition cursor-pointer flex flex-col justify-between min-h-[132px] group ${
+                          className={`p-4 rounded-xl border text-left transition cursor-pointer flex flex-col justify-between min-h-[124px] group ${
                             isDark
-                              ? "bg-[#0A0F1C] hover:bg-slate-800/60 border-slate-800 hover:border-blue-500/40"
-                              : "bg-slate-50/70 hover:bg-white border-slate-200/80 hover:border-blue-300 hover:shadow-sm"
+                              ? "bg-[#0D0F12] hover:bg-[#191D24] border-[#22252B] hover:border-teal-500/40"
+                              : "bg-[#FAFAF8] hover:bg-white border-[#E4E4E0] hover:border-[#00796B]/50"
                           }`}
                         >
                           <div
@@ -2107,7 +2255,7 @@ export default function AdminDashboardPage() {
                             <ArrowRight
                               size={14}
                               weight="bold"
-                              className="text-slate-400 group-hover:text-blue-500 group-hover:translate-x-0.5 transition shrink-0 mb-0.5"
+                              className="text-zinc-400 group-hover:text-teal-500 group-hover:translate-x-0.5 transition shrink-0 mb-0.5"
                             />
                           </div>
                         </button>
@@ -2128,6 +2276,14 @@ export default function AdminDashboardPage() {
 
                   <div className="space-y-2">
                     {[
+                      {
+                        Icon: BookOpen,
+                        label:
+                          topicsStats.pending > 0
+                            ? `Review BodhSetu Topics (${topicsStats.pending})`
+                            : "Manage BodhSetu Topics & UPI",
+                        action: () => selectTab("topics"),
+                      },
                       {
                         Icon: UploadSimple,
                         label: "Upload Branch Note (Free / ₹19)",
@@ -2164,15 +2320,15 @@ export default function AdminDashboardPage() {
                           onClick={qa.action}
                           className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-xs font-semibold transition cursor-pointer ${
                             isDark
-                              ? "bg-[#0A0F1C] hover:bg-slate-800/80 border-slate-800 text-slate-200"
-                              : "bg-slate-50/70 hover:bg-slate-100/80 border-slate-200/80 text-slate-800"
+                              ? "bg-[#0D0F12] hover:bg-[#191D24] border-[#22252B] text-zinc-200"
+                              : "bg-[#FAFAF8] hover:bg-[#EFEFEC] border-[#E4E4E0] text-[#141413]"
                           }`}
                         >
                           <span className="flex items-center gap-2.5">
-                            <QaIcon size={16} weight="duotone" className="text-blue-500" />
+                            <QaIcon size={16} weight="duotone" className="text-teal-500" />
                             {qa.label}
                           </span>
-                          <CaretRight size={13} weight="bold" className="text-slate-400" />
+                          <CaretRight size={13} weight="bold" className="text-zinc-400" />
                         </button>
                       );
                     })}
@@ -2184,13 +2340,15 @@ export default function AdminDashboardPage() {
               <div className={`p-5 sm:p-6 rounded-2xl border ${cardCls}`}>
                 <div className="flex items-center justify-between mb-4">
                   <h3 className={`text-base font-bold flex items-center gap-2 ${headingCls}`}>
-                    <ClockCounterClockwise size={18} weight="duotone" className="text-blue-500" />
+                    <ClockCounterClockwise size={18} weight="duotone" className="text-teal-500" />
                     Recent Activity
                   </h3>
                   <button
                     type="button"
                     onClick={() => selectTab("users")}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-blue-500 hover:underline cursor-pointer"
+                    className={`inline-flex items-center gap-1 text-xs font-semibold hover:underline cursor-pointer ${
+                      isDark ? "text-teal-400" : "text-[#00796B]"
+                    }`}
                   >
                     View all students
                     <ArrowRight size={12} weight="bold" />
@@ -2198,7 +2356,7 @@ export default function AdminDashboardPage() {
                 </div>
 
                 {recentActivities.length > 0 ? (
-                  <div className={`divide-y ${isDark ? "divide-slate-800/90" : "divide-slate-100"}`}>
+                  <div className={`divide-y ${isDark ? "divide-[#22252B]" : "divide-[#EFEFEC]"}`}>
                     {recentActivities.map((act, i) => {
                       const ActIcon = act.Icon;
                       return (
@@ -2211,7 +2369,7 @@ export default function AdminDashboardPage() {
                             </span>
                             <p
                               className={`text-xs sm:text-sm font-medium truncate ${
-                                isDark ? "text-slate-200" : "text-slate-800"
+                                isDark ? "text-zinc-200" : "text-[#141413]"
                               }`}
                             >
                               {act.text}
@@ -2220,8 +2378,8 @@ export default function AdminDashboardPage() {
                           <span
                             className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-md shrink-0 ${
                               isDark
-                                ? "bg-slate-800 text-slate-300"
-                                : "bg-slate-100 text-slate-600"
+                                ? "bg-[#1B1F27] text-zinc-300"
+                                : "bg-[#F2F2EE] text-[#52524E]"
                             }`}
                           >
                             {act.tag}
@@ -2231,7 +2389,7 @@ export default function AdminDashboardPage() {
                     })}
                   </div>
                 ) : (
-                  <p className="text-xs font-medium text-slate-400 py-6 text-center">
+                  <p className="text-xs font-medium text-zinc-400 py-6 text-center">
                     No activity recorded yet.
                   </p>
                 )}
@@ -2245,9 +2403,13 @@ export default function AdminDashboardPage() {
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <h2 className={`text-lg sm:text-xl font-bold flex items-center gap-2 ${headingCls}`}>
-                    <Books size={20} weight="duotone" className="text-blue-500" />
+                    <Books size={20} weight="duotone" className="text-teal-500" />
                     Free Books Library
-                    <span className={`text-xs font-semibold px-2 py-0.5 rounded-md tabular-nums ${isDark ? "bg-slate-800 text-slate-300" : "bg-slate-100 text-slate-600"}`}>
+                    <span
+                      className={`text-xs font-semibold px-2 py-0.5 rounded-md tabular-nums ${
+                        isDark ? "bg-[#1B1F27] text-zinc-300" : "bg-[#F2F2EE] text-[#52524E]"
+                      }`}
+                    >
                       {books.length}
                     </span>
                   </h2>
@@ -2260,7 +2422,7 @@ export default function AdminDashboardPage() {
                     <MagnifyingGlass
                       size={14}
                       weight="bold"
-                      className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                      className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400"
                     />
                     <input
                       type="text"
@@ -2273,7 +2435,7 @@ export default function AdminDashboardPage() {
                   <button
                     type="button"
                     onClick={openCreateBook}
-                    className="bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold px-3.5 py-2 rounded-xl transition cursor-pointer inline-flex items-center gap-1.5"
+                    className="bg-[#00796B] hover:bg-[#00695C] text-white text-xs font-semibold px-3.5 py-2 rounded-xl transition cursor-pointer inline-flex items-center gap-1.5"
                   >
                     <Plus size={14} weight="bold" />
                     Upload Book
@@ -2286,7 +2448,7 @@ export default function AdminDashboardPage() {
                   <thead>
                     <tr
                       className={`border-b ${
-                        isDark ? "border-slate-800 text-slate-400" : "border-slate-200 text-slate-500"
+                        isDark ? "border-[#22252B] text-zinc-400" : "border-[#E4E4E0] text-[#6B6B66]"
                       }`}
                     >
                       <th className="py-3 px-2 font-semibold">Cover</th>
@@ -2296,16 +2458,18 @@ export default function AdminDashboardPage() {
                       <th className="py-3 px-2 font-semibold text-right">Actions</th>
                     </tr>
                   </thead>
-                  <tbody className={`divide-y ${isDark ? "divide-slate-800/80" : "divide-slate-100"}`}>
+                  <tbody className={`divide-y ${isDark ? "divide-[#22252B]" : "divide-[#EFEFEC]"}`}>
                     {filteredBooks.map((book) => (
                       <tr
                         key={book.id}
-                        className={isDark ? "hover:bg-slate-800/40" : "hover:bg-slate-50/80"}
+                        className={isDark ? "hover:bg-[#191D24]" : "hover:bg-[#FAFAF8]"}
                       >
                         <td className="py-2.5 px-2">
                           <div
                             className={`w-10 h-14 rounded-lg overflow-hidden border flex items-center justify-center ${
-                              isDark ? "bg-slate-800 border-slate-700" : "bg-slate-100 border-slate-200"
+                              isDark
+                                ? "bg-[#0D0F12] border-[#262A32]"
+                                : "bg-[#FAFAF8] border-[#E4E4E0]"
                             }`}
                           >
                             {isSafeImageSrc(book.thumbnail_path) ? (
@@ -2315,7 +2479,7 @@ export default function AdminDashboardPage() {
                                 className="w-full h-full object-cover"
                               />
                             ) : (
-                              <Books size={16} className="text-slate-400" />
+                              <Books size={16} className="text-zinc-400" />
                             )}
                           </div>
                         </td>
@@ -2324,8 +2488,8 @@ export default function AdminDashboardPage() {
                           <span
                             className={`font-semibold px-2.5 py-1 rounded-md text-[10px] ${
                               isDark
-                                ? "bg-blue-500/15 text-blue-300"
-                                : "bg-blue-50 text-blue-700"
+                                ? "bg-teal-500/15 text-teal-300"
+                                : "bg-teal-50 text-[#00796B]"
                             }`}
                           >
                             {book.category}
@@ -2340,8 +2504,8 @@ export default function AdminDashboardPage() {
                             onClick={() => openEditBook(book)}
                             className={`font-semibold px-2.5 py-1.5 rounded-lg transition cursor-pointer inline-flex items-center gap-1 ${
                               isDark
-                                ? "text-blue-300 bg-blue-500/15 hover:bg-blue-600 hover:text-white"
-                                : "text-blue-700 bg-blue-50 hover:bg-blue-600 hover:text-white"
+                                ? "text-teal-300 bg-teal-500/15 hover:bg-[#00796B] hover:text-white"
+                                : "text-[#00796B] bg-teal-50 hover:bg-[#00796B] hover:text-white"
                             }`}
                           >
                             <PencilSimple size={13} weight="bold" />
@@ -2370,7 +2534,7 @@ export default function AdminDashboardPage() {
                     ))}
                     {filteredBooks.length === 0 && (
                       <tr>
-                        <td colSpan={5} className="py-10 text-center text-slate-400 font-medium">
+                        <td colSpan={5} className="py-10 text-center text-zinc-400 font-medium">
                           No books found.
                         </td>
                       </tr>
@@ -2387,14 +2551,19 @@ export default function AdminDashboardPage() {
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                 <div>
                   <h2 className={`text-lg sm:text-xl font-bold flex items-center gap-2 ${headingCls}`}>
-                    <FileText size={20} weight="duotone" className="text-blue-500" />
+                    <FileText size={20} weight="duotone" className="text-teal-500" />
                     Branch Notes
-                    <span className={`text-xs font-semibold px-2 py-0.5 rounded-md tabular-nums ${isDark ? "bg-slate-800 text-slate-300" : "bg-slate-100 text-slate-600"}`}>
+                    <span
+                      className={`text-xs font-semibold px-2 py-0.5 rounded-md tabular-nums ${
+                        isDark ? "bg-[#1B1F27] text-zinc-300" : "bg-[#F2F2EE] text-[#52524E]"
+                      }`}
+                    >
                       {notes.length}
                     </span>
                   </h2>
                   <p className={`text-xs mt-0.5 ${subTextCls}`}>
-                    Free Short Notes &amp; ₹19 HD Detailed Notes across Engineering, Polytechnic, Pharmacy, MBA, M.Tech &amp; Nursing
+                    Free Short Notes &amp; ₹19 HD Detailed Notes across Engineering, Polytechnic,
+                    Pharmacy, MBA, M.Tech &amp; Nursing
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -2402,7 +2571,7 @@ export default function AdminDashboardPage() {
                     <MagnifyingGlass
                       size={14}
                       weight="bold"
-                      className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                      className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400"
                     />
                     <input
                       type="text"
@@ -2447,7 +2616,7 @@ export default function AdminDashboardPage() {
                   <button
                     type="button"
                     onClick={() => openCreateNote("premium")}
-                    className="bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold px-3.5 py-2 rounded-xl transition cursor-pointer inline-flex items-center gap-1.5"
+                    className="bg-[#00796B] hover:bg-[#00695C] text-white text-xs font-semibold px-3.5 py-2 rounded-xl transition cursor-pointer inline-flex items-center gap-1.5"
                   >
                     <Plus size={14} weight="bold" />
                     Upload Note
@@ -2460,7 +2629,7 @@ export default function AdminDashboardPage() {
                   <thead>
                     <tr
                       className={`border-b ${
-                        isDark ? "border-slate-800 text-slate-400" : "border-slate-200 text-slate-500"
+                        isDark ? "border-[#22252B] text-zinc-400" : "border-[#E4E4E0] text-[#6B6B66]"
                       }`}
                     >
                       <th className="py-3 px-2 font-semibold">Title</th>
@@ -2470,18 +2639,18 @@ export default function AdminDashboardPage() {
                       <th className="py-3 px-2 font-semibold text-right">Actions</th>
                     </tr>
                   </thead>
-                  <tbody className={`divide-y ${isDark ? "divide-slate-800/80" : "divide-slate-100"}`}>
+                  <tbody className={`divide-y ${isDark ? "divide-[#22252B]" : "divide-[#EFEFEC]"}`}>
                     {filteredNotes.map((note) => (
                       <tr
                         key={note.id}
-                        className={isDark ? "hover:bg-slate-800/40" : "hover:bg-slate-50/80"}
+                        className={isDark ? "hover:bg-[#191D24]" : "hover:bg-[#FAFAF8]"}
                       >
                         <td className={`py-3 px-2 font-semibold ${headingCls}`}>{note.title}</td>
                         <td className="py-3 px-2">
                           <span
                             title={String(note.branch || "").toUpperCase()}
                             className={`inline-block font-semibold px-2.5 py-0.5 rounded-md text-[10px] ${
-                              isDark ? "bg-slate-800 text-slate-300" : "bg-slate-100 text-slate-700"
+                              isDark ? "bg-[#1B1F27] text-zinc-300" : "bg-[#F2F2EE] text-[#52524E]"
                             }`}
                           >
                             {formatBranchBadge(note.branch)}
@@ -2493,7 +2662,7 @@ export default function AdminDashboardPage() {
                               className={`font-semibold px-2.5 py-0.5 rounded-md text-[10px] ${
                                 isDark
                                   ? "bg-amber-500/15 text-amber-300"
-                                  : "bg-amber-50 text-amber-700 border border-amber-200/70"
+                                  : "bg-amber-50 text-amber-800 border border-amber-200/70"
                               }`}
                             >
                               Premium · ₹{note.price || 19}
@@ -2520,8 +2689,8 @@ export default function AdminDashboardPage() {
                             onClick={() => openEditNote(note)}
                             className={`font-semibold px-2.5 py-1.5 rounded-lg transition cursor-pointer inline-flex items-center gap-1 ${
                               isDark
-                                ? "text-blue-300 bg-blue-500/15 hover:bg-blue-600 hover:text-white"
-                                : "text-blue-700 bg-blue-50 hover:bg-blue-600 hover:text-white"
+                                ? "text-teal-300 bg-teal-500/15 hover:bg-[#00796B] hover:text-white"
+                                : "text-[#00796B] bg-teal-50 hover:bg-[#00796B] hover:text-white"
                             }`}
                           >
                             <PencilSimple size={13} weight="bold" />
@@ -2550,7 +2719,7 @@ export default function AdminDashboardPage() {
                     ))}
                     {filteredNotes.length === 0 && (
                       <tr>
-                        <td colSpan={5} className="py-10 text-center text-slate-400 font-medium">
+                        <td colSpan={5} className="py-10 text-center text-zinc-400 font-medium">
                           No notes found for selected filter.
                         </td>
                       </tr>
@@ -2568,13 +2737,13 @@ export default function AdminDashboardPage() {
                 <div
                   className={`border rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
                     isDark
-                      ? "bg-blue-950/40 border-blue-500/30 text-blue-200"
-                      : "bg-blue-50 border-blue-200 text-blue-950"
+                      ? "bg-teal-950/35 border-teal-500/30 text-teal-200"
+                      : "bg-teal-50 border-teal-200 text-[#004D40]"
                   }`}
                 >
                   <div>
                     <p className={`font-bold text-sm flex items-center gap-2 ${headingCls}`}>
-                      <ClipboardText size={17} weight="duotone" className="text-blue-500" />
+                      <ClipboardText size={17} weight="duotone" className="text-teal-500" />
                       Welcome, {staffDisplayName || adminEmail} (PYQ Uploader)
                     </p>
                     <p className="mt-1 opacity-85">
@@ -2585,8 +2754,8 @@ export default function AdminDashboardPage() {
                   <div
                     className={`border px-3.5 py-2 rounded-xl font-semibold shrink-0 tabular-nums ${
                       isDark
-                        ? "bg-[#121929] border-blue-500/30 text-blue-300"
-                        : "bg-white border-blue-200 text-blue-700"
+                        ? "bg-[#14171C] border-teal-500/30 text-teal-300"
+                        : "bg-white border-teal-200 text-[#00796B]"
                     }`}
                   >
                     Your Uploads: {myPyqCount} PDFs
@@ -2600,7 +2769,11 @@ export default function AdminDashboardPage() {
                     <h2 className={`text-lg sm:text-xl font-bold flex items-center gap-2 ${headingCls}`}>
                       <ClipboardText size={20} weight="duotone" className="text-emerald-500" />
                       PYQ Papers
-                      <span className={`text-xs font-semibold px-2 py-0.5 rounded-md tabular-nums ${isDark ? "bg-slate-800 text-slate-300" : "bg-slate-100 text-slate-600"}`}>
+                      <span
+                        className={`text-xs font-semibold px-2 py-0.5 rounded-md tabular-nums ${
+                          isDark ? "bg-[#1B1F27] text-zinc-300" : "bg-[#F2F2EE] text-[#52524E]"
+                        }`}
+                      >
                         {pyqs.length}
                       </span>
                     </h2>
@@ -2613,7 +2786,7 @@ export default function AdminDashboardPage() {
                       <MagnifyingGlass
                         size={14}
                         weight="bold"
-                        className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                        className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400"
                       />
                       <input
                         type="text"
@@ -2662,7 +2835,7 @@ export default function AdminDashboardPage() {
                     <button
                       type="button"
                       onClick={openCreatePyq}
-                      className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-3.5 py-2 rounded-xl transition cursor-pointer inline-flex items-center gap-1.5"
+                      className="bg-[#00796B] hover:bg-[#00695C] text-white text-xs font-semibold px-3.5 py-2 rounded-xl transition cursor-pointer inline-flex items-center gap-1.5"
                     >
                       <Plus size={14} weight="bold" />
                       Upload PYQ
@@ -2675,7 +2848,7 @@ export default function AdminDashboardPage() {
                     <thead>
                       <tr
                         className={`border-b ${
-                          isDark ? "border-slate-800 text-slate-400" : "border-slate-200 text-slate-500"
+                          isDark ? "border-[#22252B] text-zinc-400" : "border-[#E4E4E0] text-[#6B6B66]"
                         }`}
                       >
                         <th className="py-3 px-2 font-semibold">Paper Title</th>
@@ -2686,7 +2859,7 @@ export default function AdminDashboardPage() {
                         <th className="py-3 px-2 font-semibold text-right">Actions</th>
                       </tr>
                     </thead>
-                    <tbody className={`divide-y ${isDark ? "divide-slate-800/80" : "divide-slate-100"}`}>
+                    <tbody className={`divide-y ${isDark ? "divide-[#22252B]" : "divide-[#EFEFEC]"}`}>
                       {filteredPyqs.map((pyq) => {
                         const editable = canEditPyq(pyq);
                         const isMine =
@@ -2695,7 +2868,7 @@ export default function AdminDashboardPage() {
                         return (
                           <tr
                             key={pyq.id}
-                            className={isDark ? "hover:bg-slate-800/40" : "hover:bg-slate-50/80"}
+                            className={isDark ? "hover:bg-[#191D24]" : "hover:bg-[#FAFAF8]"}
                           >
                             <td className={`py-3 px-2 font-semibold ${headingCls}`}>{pyq.title}</td>
                             <td className={`py-3 px-2 font-medium ${subTextCls}`}>
@@ -2706,8 +2879,8 @@ export default function AdminDashboardPage() {
                                 title={String(pyq.branch || "").toUpperCase()}
                                 className={`font-semibold px-2.5 py-0.5 rounded-md text-[10px] ${
                                   isDark
-                                    ? "bg-blue-500/15 text-blue-300"
-                                    : "bg-blue-50 text-blue-700"
+                                    ? "bg-teal-500/15 text-teal-300"
+                                    : "bg-teal-50 text-[#00796B]"
                                 }`}
                               >
                                 {formatBranchBadge(pyq.branch)} · {pyq.semester}
@@ -2724,8 +2897,8 @@ export default function AdminDashboardPage() {
                                       ? "bg-emerald-500/15 text-emerald-300"
                                       : "bg-emerald-50 text-emerald-700"
                                     : isDark
-                                    ? "bg-slate-800 text-slate-300"
-                                    : "bg-slate-100 text-slate-600"
+                                    ? "bg-[#1B1F27] text-zinc-300"
+                                    : "bg-[#F2F2EE] text-[#52524E]"
                                 }`}
                               >
                                 {isMine ? "You" : pyq.uploaded_by || "Admin"}
@@ -2738,15 +2911,15 @@ export default function AdminDashboardPage() {
                                   onClick={() => openEditPyq(pyq)}
                                   className={`font-semibold px-2.5 py-1.5 rounded-lg transition cursor-pointer inline-flex items-center gap-1 ${
                                     isDark
-                                      ? "text-blue-300 bg-blue-500/15 hover:bg-blue-600 hover:text-white"
-                                      : "text-blue-700 bg-blue-50 hover:bg-blue-600 hover:text-white"
+                                      ? "text-teal-300 bg-teal-500/15 hover:bg-[#00796B] hover:text-white"
+                                      : "text-[#00796B] bg-teal-50 hover:bg-[#00796B] hover:text-white"
                                   }`}
                                 >
                                   <PencilSimple size={13} weight="bold" />
                                   Edit
                                 </button>
                               ) : (
-                                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-400 px-2">
+                                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-zinc-400 px-2">
                                   <LockSimple size={12} weight="bold" />
                                   Locked
                                 </span>
@@ -2777,7 +2950,7 @@ export default function AdminDashboardPage() {
                       })}
                       {filteredPyqs.length === 0 && (
                         <tr>
-                          <td colSpan={6} className="py-10 text-center text-slate-400 font-medium">
+                          <td colSpan={6} className="py-10 text-center text-zinc-400 font-medium">
                             No PYQs uploaded yet for this filter.
                           </td>
                         </tr>
@@ -2789,21 +2962,35 @@ export default function AdminDashboardPage() {
             </div>
           )}
 
+          {/* ================= 4.5 BODHSETU TOPICS WORKSPACE (SUPER ADMIN ONLY) ================= */}
+          {isSuperAdmin && activeTab === "topics" && adminToken && (
+            <AdminTopicsPanel
+              apiBase={API_BASE}
+              adminToken={adminToken}
+              isDark={isDark}
+              onStatsChange={setTopicsStats}
+            />
+          )}
+
           {/* ================= 5. STUDENTS & SUBSCRIPTIONS (SUPER ADMIN ONLY + INSPECTOR DRAWER) ================= */}
           {isSuperAdmin && activeTab === "users" && (
             <div className={`rounded-2xl p-5 sm:p-6 border space-y-4 ${cardCls}`}>
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                 <div>
                   <h2 className={`text-lg sm:text-xl font-bold flex items-center gap-2 ${headingCls}`}>
-                    <Users size={20} weight="duotone" className="text-blue-500" />
+                    <Users size={20} weight="duotone" className="text-teal-500" />
                     Students &amp; Subscriptions
-                    <span className={`text-xs font-semibold px-2 py-0.5 rounded-md tabular-nums ${isDark ? "bg-slate-800 text-slate-300" : "bg-slate-100 text-slate-600"}`}>
+                    <span
+                      className={`text-xs font-semibold px-2 py-0.5 rounded-md tabular-nums ${
+                        isDark ? "bg-[#1B1F27] text-zinc-300" : "bg-[#F2F2EE] text-[#52524E]"
+                      }`}
+                    >
                       {users.length}
                     </span>
                   </h2>
                   <p className={`text-xs mt-0.5 ${subTextCls}`}>
-                    {overview.premium_users} Yearly Premium · {freeUsersCount} Free Users · Select any
-                    row to inspect details
+                    {overview.premium_users} Yearly Premium · {freeUsersCount} Free Users · Select
+                    any row to inspect details
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -2811,7 +2998,7 @@ export default function AdminDashboardPage() {
                     <MagnifyingGlass
                       size={14}
                       weight="bold"
-                      className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                      className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400"
                     />
                     <input
                       type="text"
@@ -2823,7 +3010,9 @@ export default function AdminDashboardPage() {
                   </div>
                   <div
                     className={`flex p-1 rounded-xl border ${
-                      isDark ? "bg-[#0A0F1C] border-slate-700/80" : "bg-slate-100/80 border-slate-200"
+                      isDark
+                        ? "bg-[#0D0F12] border-[#262A32]"
+                        : "bg-[#F2F2EE] border-[#E4E4E0]"
                     }`}
                   >
                     {(["all", "premium", "free"] as const).map((f) => (
@@ -2833,12 +3022,10 @@ export default function AdminDashboardPage() {
                         onClick={() => setUserPlanFilter(f)}
                         className={`px-3 py-1 rounded-lg text-xs font-semibold capitalize transition cursor-pointer ${
                           userPlanFilter === f
-                            ? isDark
-                              ? "bg-blue-600 text-white"
-                              : "bg-slate-900 text-white"
+                            ? "bg-[#00796B] text-white"
                             : isDark
-                            ? "text-slate-400 hover:text-white"
-                            : "text-slate-600 hover:text-slate-900"
+                            ? "text-zinc-400 hover:text-white"
+                            : "text-[#52524E] hover:text-[#141413]"
                         }`}
                       >
                         {f}
@@ -2853,7 +3040,7 @@ export default function AdminDashboardPage() {
                   <thead>
                     <tr
                       className={`border-b ${
-                        isDark ? "border-slate-800 text-slate-400" : "border-slate-200 text-slate-500"
+                        isDark ? "border-[#22252B] text-zinc-400" : "border-[#E4E4E0] text-[#6B6B66]"
                       }`}
                     >
                       <th className="py-3 px-2 font-semibold">Student</th>
@@ -2863,7 +3050,7 @@ export default function AdminDashboardPage() {
                       <th className="py-3 px-2 font-semibold text-right">Manual Control</th>
                     </tr>
                   </thead>
-                  <tbody className={`divide-y ${isDark ? "divide-slate-800/80" : "divide-slate-100"}`}>
+                  <tbody className={`divide-y ${isDark ? "divide-[#22252B]" : "divide-[#EFEFEC]"}`}>
                     {filteredUsers.map((u) => {
                       const isInspected = selectedStudentEmail === u.email;
                       return (
@@ -2873,11 +3060,11 @@ export default function AdminDashboardPage() {
                           className={`cursor-pointer transition ${
                             isInspected
                               ? isDark
-                                ? "bg-blue-600/15"
-                                : "bg-blue-50/70"
+                                ? "bg-teal-500/15"
+                                : "bg-teal-50/70"
                               : isDark
-                              ? "hover:bg-slate-800/40"
-                              : "hover:bg-slate-50/80"
+                              ? "hover:bg-[#191D24]"
+                              : "hover:bg-[#FAFAF8]"
                           }`}
                         >
                           <td className="py-3 px-2">
@@ -2892,15 +3079,15 @@ export default function AdminDashboardPage() {
                                     ? "bg-amber-500/15 text-amber-300"
                                     : "bg-amber-50 text-amber-800 border border-amber-200/80"
                                   : isDark
-                                  ? "bg-slate-800 text-slate-300"
-                                  : "bg-slate-100 text-slate-600"
+                                  ? "bg-[#1B1F27] text-zinc-300"
+                                  : "bg-[#F2F2EE] text-[#52524E]"
                               }`}
                             >
                               {u.is_premium && <Crown size={11} weight="fill" />}
                               {u.is_premium ? u.plan : "Free User"}
                             </span>
                             {u.is_premium && u.validity !== "-" && (
-                              <p className="text-[10px] text-slate-400 mt-0.5">{u.validity}</p>
+                              <p className="text-[10px] text-zinc-400 mt-0.5">{u.validity}</p>
                             )}
                           </td>
                           <td className={`py-3 px-2 font-semibold tabular-nums ${headingCls}`}>
@@ -2929,8 +3116,8 @@ export default function AdminDashboardPage() {
                               onClick={() => setSelectedStudentEmail(u.email)}
                               className={`text-[11px] font-semibold px-2.5 py-1.5 rounded-lg transition cursor-pointer ${
                                 isDark
-                                  ? "bg-slate-800 text-slate-200 hover:bg-slate-700"
-                                  : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                                  ? "bg-[#1B1F27] text-zinc-200 hover:bg-[#252A34]"
+                                  : "bg-[#F2F2EE] text-[#141413] hover:bg-[#E4E4E0]"
                               }`}
                             >
                               Inspect
@@ -2950,7 +3137,7 @@ export default function AdminDashboardPage() {
                                   ? isDark
                                     ? "bg-red-500/15 text-red-300 hover:bg-red-600 hover:text-white border border-red-500/30"
                                     : "bg-red-50 text-red-600 hover:bg-red-600 hover:text-white border border-red-200"
-                                  : "bg-blue-600 text-white hover:bg-blue-700"
+                                  : "bg-[#00796B] text-white hover:bg-[#00695C]"
                               }`}
                             >
                               {togglingEmail === u.email
@@ -2965,7 +3152,7 @@ export default function AdminDashboardPage() {
                     })}
                     {filteredUsers.length === 0 && (
                       <tr>
-                        <td colSpan={5} className="py-10 text-center text-slate-400 font-medium">
+                        <td colSpan={5} className="py-10 text-center text-zinc-400 font-medium">
                           No students found.
                         </td>
                       </tr>
@@ -2989,7 +3176,11 @@ export default function AdminDashboardPage() {
                   <h2 className={`text-lg sm:text-xl font-bold flex items-center gap-2 ${headingCls}`}>
                     <Star size={20} weight="duotone" className="text-amber-500" />
                     Student Reviews &amp; Ratings
-                    <span className={`text-xs font-semibold px-2 py-0.5 rounded-md tabular-nums ${isDark ? "bg-slate-800 text-slate-300" : "bg-slate-100 text-slate-600"}`}>
+                    <span
+                      className={`text-xs font-semibold px-2 py-0.5 rounded-md tabular-nums ${
+                        isDark ? "bg-[#1B1F27] text-zinc-300" : "bg-[#F2F2EE] text-[#52524E]"
+                      }`}
+                    >
                       {reviewsCount}
                     </span>
                   </h2>
@@ -3017,7 +3208,7 @@ export default function AdminDashboardPage() {
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
               <div className={`p-6 rounded-2xl border ${cardCls}`}>
                 <h2 className={`text-base font-bold flex items-center gap-2 mb-1 ${headingCls}`}>
-                  <GearSix size={18} weight="duotone" className="text-blue-500" />
+                  <GearSix size={18} weight="duotone" className="text-teal-500" />
                   Admin Profile
                 </h2>
                 <p className={`text-xs mb-5 ${subTextCls}`}>
@@ -3026,7 +3217,7 @@ export default function AdminDashboardPage() {
 
                 <form onSubmit={handleSaveAdminProfile} className="space-y-4">
                   <div className="flex items-center gap-4">
-                    <div className="w-16 h-16 rounded-2xl bg-[#0B1938] text-white flex items-center justify-center text-2xl font-bold overflow-hidden shrink-0 border border-slate-700/40">
+                    <div className="w-16 h-16 rounded-2xl bg-[#0E1014] text-white flex items-center justify-center text-2xl font-bold overflow-hidden shrink-0 border border-[#262A32]">
                       {adminAvatar ? (
                         <img
                           src={adminAvatar}
@@ -3040,8 +3231,8 @@ export default function AdminDashboardPage() {
                     <label
                       className={`border px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer inline-flex items-center gap-2 transition ${
                         isDark
-                          ? "bg-[#0A0F1C] hover:bg-slate-800 border-slate-700 text-blue-400"
-                          : "bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700"
+                          ? "bg-[#0D0F12] hover:bg-[#191D24] border-[#262A32] text-teal-400"
+                          : "bg-[#FAFAF8] hover:bg-[#EFEFEC] border-[#E4E4E0] text-[#141413]"
                       }`}
                     >
                       <Camera size={15} weight="duotone" />
@@ -3079,7 +3270,7 @@ export default function AdminDashboardPage() {
 
                   <button
                     type="submit"
-                    className="bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold px-5 py-2.5 rounded-xl transition cursor-pointer"
+                    className="bg-[#00796B] hover:bg-[#00695C] text-white text-xs font-semibold px-5 py-2.5 rounded-xl transition cursor-pointer"
                   >
                     Save Profile
                   </button>
@@ -3092,7 +3283,8 @@ export default function AdminDashboardPage() {
                   Active Security Controls
                 </h2>
                 <p className={`text-xs ${subTextCls}`}>
-                  Active backend guards protecting staff access and uploaded study files:
+                  Active backend guards protecting staff access, creator payouts, and uploaded study
+                  files:
                 </p>
                 <div className="space-y-2.5 pt-1 text-xs font-medium">
                   {[
@@ -3101,6 +3293,7 @@ export default function AdminDashboardPage() {
                     "Signed HMAC-SHA256 Staff & Admin Tokens with 7-day expiry",
                     "Role-Locked PYQ Team Access — PBKDF2 password hashing + instant kill-switch",
                     "PDF Magic-Header Verification & private storage isolation for paid notes",
+                    "AES-256 Encrypted Creator UPI Payouts with 48-hour modification hold",
                   ].map((item, idx) => (
                     <div
                       key={idx}
@@ -3128,14 +3321,14 @@ export default function AdminDashboardPage() {
       {/* ================= RIGHT SLIDE-OVER STUDENT INSPECTOR DRAWER (SUPER ADMIN ONLY) ================= */}
       {isSuperAdmin && selectedStudent && (
         <div
-          className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-50 flex justify-end"
+          className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex justify-end"
           onClick={() => setSelectedStudentEmail(null)}
         >
           <div
             className={`w-full max-w-md h-full overflow-y-auto p-6 shadow-2xl border-l flex flex-col justify-between ${
               isDark
-                ? "bg-[#0D1321] border-slate-800 text-slate-100"
-                : "bg-white border-slate-200 text-slate-900"
+                ? "bg-[#0E1014] border-[#22252B] text-zinc-100"
+                : "bg-white border-[#E4E4E0] text-[#141413]"
             }`}
             onClick={(e) => e.stopPropagation()}
           >
@@ -3143,7 +3336,7 @@ export default function AdminDashboardPage() {
               {/* Drawer Header */}
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-11 h-11 rounded-xl bg-blue-600 text-white font-bold text-base flex items-center justify-center shrink-0">
+                  <div className="w-11 h-11 rounded-xl bg-[#00796B] text-white font-bold text-base flex items-center justify-center shrink-0">
                     {(selectedStudent.name || "S").charAt(0).toUpperCase()}
                   </div>
                   <div className="min-w-0">
@@ -3159,8 +3352,8 @@ export default function AdminDashboardPage() {
                   onClick={() => setSelectedStudentEmail(null)}
                   className={`w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer ${
                     isDark
-                      ? "hover:bg-slate-800 text-slate-400 hover:text-white"
-                      : "hover:bg-slate-100 text-slate-500 hover:text-slate-900"
+                      ? "hover:bg-[#1B1F27] text-zinc-400 hover:text-white"
+                      : "hover:bg-[#EFEFEC] text-[#6B6B66] hover:text-[#141413]"
                   }`}
                 >
                   <X size={16} weight="bold" />
@@ -3175,8 +3368,8 @@ export default function AdminDashboardPage() {
                       ? "bg-amber-500/10 border-amber-500/25"
                       : "bg-amber-50/70 border-amber-200"
                     : isDark
-                    ? "bg-[#121929] border-slate-800"
-                    : "bg-slate-50 border-slate-200"
+                    ? "bg-[#14171C] border-[#22252B]"
+                    : "bg-[#FAFAF8] border-[#E4E4E0]"
                 }`}
               >
                 <p className={`text-[11px] font-semibold uppercase tracking-wider ${subTextCls}`}>
@@ -3230,7 +3423,7 @@ export default function AdminDashboardPage() {
                         key={idx}
                         className={`px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-2 border ${
                           isDark
-                            ? "bg-[#0A0F1C] text-emerald-300 border-slate-800"
+                            ? "bg-[#0D0F12] text-emerald-300 border-[#22252B]"
                             : "bg-emerald-50/70 text-emerald-800 border-emerald-200/70"
                         }`}
                       >
@@ -3240,7 +3433,7 @@ export default function AdminDashboardPage() {
                     ))}
                   </div>
                 ) : (
-                  <p className="text-xs text-slate-400 font-medium py-2">
+                  <p className="text-xs text-zinc-400 font-medium py-2">
                     No individual ₹19 PDF unlocks yet.
                   </p>
                 )}
@@ -3248,7 +3441,7 @@ export default function AdminDashboardPage() {
             </div>
 
             {/* Bottom Control Action */}
-            <div className="pt-5 mt-5 border-t border-slate-700/25">
+            <div className="pt-5 mt-5 border-t border-zinc-700/25">
               <button
                 type="button"
                 disabled={togglingEmail === selectedStudent.email}
@@ -3262,7 +3455,7 @@ export default function AdminDashboardPage() {
                 className={`w-full py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer disabled:opacity-50 inline-flex items-center justify-center gap-1.5 ${
                   selectedStudent.is_premium
                     ? "bg-red-600 hover:bg-red-700 text-white"
-                    : "bg-blue-600 hover:bg-blue-700 text-white"
+                    : "bg-[#00796B] hover:bg-[#00695C] text-white"
                 }`}
               >
                 {!selectedStudent.is_premium && <Crown size={14} weight="fill" />}
@@ -3280,7 +3473,7 @@ export default function AdminDashboardPage() {
       {/* ================= BOOK MODAL (SUPER ADMIN ONLY) ================= */}
       {isSuperAdmin && showBookModal && (
         <div
-          className="fixed inset-0 bg-slate-950/65 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          className="fixed inset-0 bg-black/65 backdrop-blur-sm z-50 flex items-center justify-center p-4"
           onClick={() => !savingBook && setShowBookModal(false)}
         >
           <div
@@ -3292,12 +3485,12 @@ export default function AdminDashboardPage() {
               disabled={savingBook}
               aria-label="Close modal"
               onClick={() => setShowBookModal(false)}
-              className="absolute top-4 right-4 w-8 h-8 rounded-lg hover:bg-slate-500/15 text-slate-400 hover:text-slate-200 flex items-center justify-center cursor-pointer disabled:opacity-40"
+              className="absolute top-4 right-4 w-8 h-8 rounded-lg hover:bg-zinc-500/15 text-zinc-400 hover:text-zinc-200 flex items-center justify-center cursor-pointer disabled:opacity-40"
             >
               <X size={16} weight="bold" />
             </button>
             <h2 className="text-lg font-bold mb-4 flex items-center gap-2">
-              <Books size={19} weight="duotone" className="text-blue-500" />
+              <Books size={19} weight="duotone" className="text-teal-500" />
               {editingBook ? "Edit Book" : "Upload Free Book"}
             </h2>
             <form onSubmit={handleSaveBook} className="space-y-3.5">
@@ -3366,8 +3559,8 @@ export default function AdminDashboardPage() {
                 <label
                   className={`flex-1 border-2 border-dashed rounded-xl p-3.5 text-center cursor-pointer transition flex flex-col items-center gap-1.5 ${
                     isDark
-                      ? "border-slate-700 hover:border-blue-500/60 hover:bg-slate-800/40"
-                      : "border-slate-200 hover:border-blue-400 hover:bg-blue-50/30"
+                      ? "border-[#262A32] hover:border-teal-500/60 hover:bg-[#191D24]"
+                      : "border-[#D6D6CF] hover:border-[#00796B] hover:bg-teal-50/30"
                   }`}
                 >
                   <input
@@ -3376,16 +3569,16 @@ export default function AdminDashboardPage() {
                     className="hidden"
                     onChange={(e) => setBookThumbFile(e.target.files?.[0] || null)}
                   />
-                  <ImageIcon size={20} weight="duotone" className="text-blue-500" />
-                  <span className="text-[11px] font-semibold text-blue-500 line-clamp-1">
+                  <ImageIcon size={20} weight="duotone" className="text-teal-500" />
+                  <span className="text-[11px] font-semibold text-teal-500 line-clamp-1">
                     {bookThumbFile ? bookThumbFile.name : "Cover Photo"}
                   </span>
                 </label>
                 <label
                   className={`flex-1 border-2 border-dashed rounded-xl p-3.5 text-center cursor-pointer transition flex flex-col items-center gap-1.5 ${
                     isDark
-                      ? "border-slate-700 hover:border-blue-500/60 hover:bg-slate-800/40"
-                      : "border-slate-200 hover:border-blue-400 hover:bg-blue-50/30"
+                      ? "border-[#262A32] hover:border-teal-500/60 hover:bg-[#191D24]"
+                      : "border-[#D6D6CF] hover:border-[#00796B] hover:bg-teal-50/30"
                   }`}
                 >
                   <input
@@ -3394,8 +3587,8 @@ export default function AdminDashboardPage() {
                     className="hidden"
                     onChange={(e) => setBookPdfFile(e.target.files?.[0] || null)}
                   />
-                  <UploadSimple size={20} weight="duotone" className="text-blue-500" />
-                  <span className="text-[11px] font-semibold text-blue-500 line-clamp-1">
+                  <UploadSimple size={20} weight="duotone" className="text-teal-500" />
+                  <span className="text-[11px] font-semibold text-teal-500 line-clamp-1">
                     {bookPdfFile
                       ? bookPdfFile.name
                       : editingBook
@@ -3410,7 +3603,7 @@ export default function AdminDashboardPage() {
               <button
                 type="submit"
                 disabled={savingBook}
-                className="w-full bg-blue-600 hover:bg-blue-700 disabled:opacity-70 text-white font-semibold p-2.5 rounded-xl text-sm transition cursor-pointer"
+                className="w-full bg-[#00796B] hover:bg-[#00695C] disabled:opacity-70 text-white font-semibold p-2.5 rounded-xl text-sm transition cursor-pointer"
               >
                 {savingBook
                   ? uploadProgress?.phase === "processing"
@@ -3428,7 +3621,7 @@ export default function AdminDashboardPage() {
       {/* ================= BRANCH NOTE MODAL (SUPER ADMIN ONLY) ================= */}
       {isSuperAdmin && showNoteModal && (
         <div
-          className="fixed inset-0 bg-slate-950/65 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          className="fixed inset-0 bg-black/65 backdrop-blur-sm z-50 flex items-center justify-center p-4"
           onClick={() => !savingNote && setShowNoteModal(false)}
         >
           <div
@@ -3440,12 +3633,12 @@ export default function AdminDashboardPage() {
               disabled={savingNote}
               aria-label="Close modal"
               onClick={() => setShowNoteModal(false)}
-              className="absolute top-4 right-4 w-8 h-8 rounded-lg hover:bg-slate-500/15 text-slate-400 hover:text-slate-200 flex items-center justify-center cursor-pointer disabled:opacity-40"
+              className="absolute top-4 right-4 w-8 h-8 rounded-lg hover:bg-zinc-500/15 text-zinc-400 hover:text-zinc-200 flex items-center justify-center cursor-pointer disabled:opacity-40"
             >
               <X size={16} weight="bold" />
             </button>
             <h2 className="text-lg font-bold mb-4 flex items-center gap-2">
-              <FileText size={19} weight="duotone" className="text-blue-500" />
+              <FileText size={19} weight="duotone" className="text-teal-500" />
               {editingNote ? "Edit Branch Note" : "Upload Branch Note"}
             </h2>
             <form onSubmit={handleSaveNote} className="space-y-3.5">
@@ -3529,8 +3722,8 @@ export default function AdminDashboardPage() {
                 <label
                   className={`flex-1 border-2 border-dashed rounded-xl p-3.5 text-center cursor-pointer transition flex flex-col items-center gap-1.5 ${
                     isDark
-                      ? "border-slate-700 hover:border-blue-500/60 hover:bg-slate-800/40"
-                      : "border-slate-200 hover:border-blue-400 hover:bg-blue-50/30"
+                      ? "border-[#262A32] hover:border-teal-500/60 hover:bg-[#191D24]"
+                      : "border-[#D6D6CF] hover:border-[#00796B] hover:bg-teal-50/30"
                   }`}
                 >
                   <input
@@ -3539,16 +3732,16 @@ export default function AdminDashboardPage() {
                     className="hidden"
                     onChange={(e) => setNoteThumbFile(e.target.files?.[0] || null)}
                   />
-                  <ImageIcon size={20} weight="duotone" className="text-blue-500" />
-                  <span className="text-[11px] font-semibold text-blue-500 line-clamp-1">
+                  <ImageIcon size={20} weight="duotone" className="text-teal-500" />
+                  <span className="text-[11px] font-semibold text-teal-500 line-clamp-1">
                     {noteThumbFile ? noteThumbFile.name : "Cover Photo (Opt)"}
                   </span>
                 </label>
                 <label
                   className={`flex-1 border-2 border-dashed rounded-xl p-3.5 text-center cursor-pointer transition flex flex-col items-center gap-1.5 ${
                     isDark
-                      ? "border-slate-700 hover:border-blue-500/60 hover:bg-slate-800/40"
-                      : "border-slate-200 hover:border-blue-400 hover:bg-blue-50/30"
+                      ? "border-[#262A32] hover:border-teal-500/60 hover:bg-[#191D24]"
+                      : "border-[#D6D6CF] hover:border-[#00796B] hover:bg-teal-50/30"
                   }`}
                 >
                   <input
@@ -3557,8 +3750,8 @@ export default function AdminDashboardPage() {
                     className="hidden"
                     onChange={(e) => setNotePdfFile(e.target.files?.[0] || null)}
                   />
-                  <UploadSimple size={20} weight="duotone" className="text-blue-500" />
-                  <span className="text-[11px] font-semibold text-blue-500 line-clamp-1">
+                  <UploadSimple size={20} weight="duotone" className="text-teal-500" />
+                  <span className="text-[11px] font-semibold text-teal-500 line-clamp-1">
                     {notePdfFile
                       ? notePdfFile.name
                       : editingNote
@@ -3574,7 +3767,7 @@ export default function AdminDashboardPage() {
               <button
                 type="submit"
                 disabled={savingNote}
-                className="w-full bg-blue-600 hover:bg-blue-700 disabled:opacity-70 text-white font-semibold p-2.5 rounded-xl text-sm transition cursor-pointer"
+                className="w-full bg-[#00796B] hover:bg-[#00695C] disabled:opacity-70 text-white font-semibold p-2.5 rounded-xl text-sm transition cursor-pointer"
               >
                 {savingNote
                   ? uploadProgress?.phase === "processing"
@@ -3592,7 +3785,7 @@ export default function AdminDashboardPage() {
       {/* ================= PYQ MODAL (SUPER ADMIN + PYQ MEMBERS) ================= */}
       {showPyqModal && (
         <div
-          className="fixed inset-0 bg-slate-950/65 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          className="fixed inset-0 bg-black/65 backdrop-blur-sm z-50 flex items-center justify-center p-4"
           onClick={() => !savingPyq && setShowPyqModal(false)}
         >
           <div
@@ -3604,7 +3797,7 @@ export default function AdminDashboardPage() {
               disabled={savingPyq}
               aria-label="Close modal"
               onClick={() => setShowPyqModal(false)}
-              className="absolute top-4 right-4 w-8 h-8 rounded-lg hover:bg-slate-500/15 text-slate-400 hover:text-slate-200 flex items-center justify-center cursor-pointer disabled:opacity-40"
+              className="absolute top-4 right-4 w-8 h-8 rounded-lg hover:bg-zinc-500/15 text-zinc-400 hover:text-zinc-200 flex items-center justify-center cursor-pointer disabled:opacity-40"
             >
               <X size={16} weight="bold" />
             </button>
@@ -3718,7 +3911,7 @@ export default function AdminDashboardPage() {
               <button
                 type="submit"
                 disabled={savingPyq}
-                className="w-full bg-emerald-600 hover:bg-emerald-700 disabled:opacity-70 text-white font-semibold p-2.5 rounded-xl text-sm transition cursor-pointer"
+                className="w-full bg-[#00796B] hover:bg-[#00695C] disabled:opacity-70 text-white font-semibold p-2.5 rounded-xl text-sm transition cursor-pointer"
               >
                 {savingPyq
                   ? uploadProgress?.phase === "processing"
@@ -3736,7 +3929,7 @@ export default function AdminDashboardPage() {
       {/* ================= UNIFIED IN-APP CONFIRMATION MODAL ================= */}
       {isSuperAdmin && confirmState && (
         <div
-          className="fixed inset-0 bg-slate-950/65 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          className="fixed inset-0 bg-black/65 backdrop-blur-sm z-50 flex items-center justify-center p-4"
           onClick={() => !isConfirmingAction && setConfirmState(null)}
         >
           <div
@@ -3795,8 +3988,8 @@ export default function AdminDashboardPage() {
                 onClick={() => setConfirmState(null)}
                 className={`py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer disabled:opacity-50 ${
                   isDark
-                    ? "bg-slate-800 hover:bg-slate-700 text-slate-200"
-                    : "bg-slate-100 hover:bg-slate-200 text-slate-700"
+                    ? "bg-[#1B1F27] hover:bg-[#252A34] text-zinc-200"
+                    : "bg-[#F2F2EE] hover:bg-[#E4E4E0] text-[#141413]"
                 }`}
               >
                 Cancel
@@ -3807,7 +4000,7 @@ export default function AdminDashboardPage() {
                 onClick={handleConfirmExecute}
                 className={`py-2.5 rounded-xl text-xs font-semibold text-white transition cursor-pointer disabled:opacity-60 ${
                   confirmState.kind === "toggle_premium" && !confirmState.currentlyPremium
-                    ? "bg-blue-600 hover:bg-blue-700"
+                    ? "bg-[#00796B] hover:bg-[#00695C]"
                     : "bg-red-600 hover:bg-red-700"
                 }`}
               >
