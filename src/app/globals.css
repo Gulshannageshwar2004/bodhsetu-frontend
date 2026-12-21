@@ -210,10 +210,23 @@
   animation: bsShimmerSweep 1.35s ease-in-out infinite;
 }
 
+@keyframes bsIndeterminateBar {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(320%);
+  }
+}
+
+.bs-topbar-slide {
+  animation: bsIndeterminateBar 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
 .bs-shimmer-light {
-  background: linear-gradient(90deg, #efefe9 25%, #f8f8f5 50%, #efefe9 75%);
+  background: linear-gradient(90deg, #e2e2dc 25%, #f6f6f3 50%, #e2e2dc 75%);
   background-size: 200% 100%;
-  animation: bsShimmerSweep 1.35s ease-in-out infinite;
+  animation: bsShimmerSweep 1.15s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

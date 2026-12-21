@@ -687,6 +687,9 @@ export default function FullProfilePage() {
   if (isLoading) {
     return (
       <div className="min-h-screen bg-[#F7F7F5] px-3.5 py-3.5 sm:p-6 md:p-8 text-[#141413]">
+        <div className="fixed top-0 inset-x-0 z-50 h-[3px] overflow-hidden bg-teal-600/15">
+        <div className="bs-topbar-slide h-full w-1/3 rounded-full bg-[#00796B]" />
+      </div>
         <div className="max-w-4xl mx-auto space-y-4">
           <div className="flex items-center justify-between py-0.5">
             <div className="flex items-center gap-2.5">
@@ -701,7 +704,7 @@ export default function FullProfilePage() {
 
           <div className="rounded-2xl bg-white border border-[#E4E4E0] overflow-hidden">
             <div className="p-4 sm:p-6 flex items-center gap-4">
-              <div className="w-15 h-15 sm:w-18 sm:h-18 rounded-full bs-shimmer-light shrink-0" />
+              <div className="w-16 h-16 sm:w-20 sm:h-20 aspect-square bs-shimmer-light shrink-0" />
               <div className="flex-1 space-y-2">
                 <div className="h-5 w-44 rounded bs-shimmer-light" />
                 <div className="h-3 w-56 rounded bs-shimmer-light" />
@@ -1625,7 +1628,7 @@ export default function FullProfilePage() {
                       <span>{f.label}</span>
                       {f.count > 0 && (
                         <span
-                          className={`text-[10px] px-1.5 py-0.25 rounded tabular-nums ${
+                          className={`text-[10px] px-1.5 py-0.5 rounded tabular-nums ${
                             active
                               ? "bg-white/20 text-white"
                               : "bg-white text-[#6B6B66]"
@@ -1823,7 +1826,7 @@ export default function FullProfilePage() {
                         className="bs-card-interactive bg-[#FAFAF8] hover:bg-white rounded-xl p-3.5 border border-[#E4E4E0] hover:border-[#BDBDB5] flex flex-col justify-between gap-3"
                       >
                         <div className="flex items-start gap-3">
-                          <div className="w-11 h-15 rounded-lg bg-white border border-[#E4E4E0] overflow-hidden shrink-0 flex items-center justify-center">
+                          <div className="w-12 h-16 rounded-lg bg-white border border-[#E4E4E0] overflow-hidden shrink-0 flex items-center justify-center">
                             {safeThumb ? (
                               <img
                                 src={safeThumb}
