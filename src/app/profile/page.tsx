@@ -888,7 +888,7 @@ export default function FullProfilePage() {
           <div className="p-4 sm:p-6">
             <div className="flex items-start gap-3.5 sm:gap-4">
               {/* Avatar + Optimistic Upload Trigger */}
-              <div className="relative shrink-0">
+              <div className="relative shrink-0 w-16 h-16 sm:w-20 sm:h-20">
                 <input
                   type="file"
                   accept="image/*"
@@ -901,7 +901,8 @@ export default function FullProfilePage() {
                   disabled={isUploadingPhoto}
                   onClick={() => fileInputRef.current?.click()}
                   title="Change profile photo"
-                  className="group bs-press relative w-15 h-15 sm:w-18 sm:h-18 rounded-full bg-[#141413] text-white text-xl font-bold flex items-center justify-center overflow-hidden cursor-pointer ring-2 ring-[#E4E4E0] hover:ring-[#00796B] transition disabled:opacity-75"
+                  style={{ width: "100%", height: "100%" }}
+                  className="group bs-press relative w-16 h-16 sm:w-20 sm:h-20 aspect-square shrink-0 rounded-full bg-[#141413] text-white text-xl font-bold flex items-center justify-center overflow-hidden cursor-pointer ring-2 ring-[#E4E4E0] hover:ring-[#00796B] transition disabled:opacity-75"
                 >
                   {safeAvatar ? (
                     <img
@@ -909,10 +910,20 @@ export default function FullProfilePage() {
                       alt={name || "Student"}
                       referrerPolicy="no-referrer"
                       onError={() => setAvatarBroken(true)}
-                      className="w-full h-full object-cover"
+                      style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                      className="w-full h-full object-cover object-center block"
                     />
                   ) : (
                     (name || "S").charAt(0).toUpperCase()
+                  )}
+                  {!isUploadingPhoto && (
+                    <span className="pointer-events-none absolute inset-0 bg-black/0 group-hover:bg-black/35 transition-colors flex items-center justify-center">
+                      <Camera
+                        size={18}
+                        weight="bold"
+                        className="text-white opacity-0 group-hover:opacity-100 transition-opacity"
+                      />
+                    </span>
                   )}
                   {isUploadingPhoto && (
                     <span className="absolute inset-0 bg-black/45 flex items-center justify-center">
