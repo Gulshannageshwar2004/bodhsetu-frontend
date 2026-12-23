@@ -240,13 +240,19 @@ export default function BodhSetuAIPage() {
     el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
   }, [input]);
 
-  // Cleanup preview URL and active request on unmount
+  // Cleanup temp preview URL safely
   useEffect(() => {
     return () => {
       if (tempPreviewUrl) URL.revokeObjectURL(tempPreviewUrl);
-      abortRef.current?.abort();
     };
   }, [tempPreviewUrl]);
+
+  // Abort active request only when leaving the page
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
 
   const canSubmit =
     !loading &&
@@ -295,7 +301,6 @@ export default function BodhSetuAIPage() {
         if (file.size > 3 * 1024 * 1024) {
           throw new Error("PDF size must be under 3 MB.");
         }
-        // Verify genuine PDF header signature
         const header = await file.slice(0, 5).text();
         if (header !== "%PDF-") {
           throw new Error("Invalid PDF file. Please upload a valid PDF.");
@@ -361,7 +366,9 @@ export default function BodhSetuAIPage() {
 
   function handleDragLeave(e: DragEvent<HTMLDivElement>) {
     e.preventDefault();
-    setIsDragging(false);
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+      setIsDragging(false);
+    }
   }
 
   function handleDrop(e: DragEvent<HTMLDivElement>) {
@@ -414,7 +421,9 @@ export default function BodhSetuAIPage() {
 
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(data.error || "Could not get a response. Please try again.");
+        setError(
+          data.error || `Server error (${res.status}). Please try again.`
+        );
         setCanRetry(true);
       } else if (typeof data.reply === "string" && data.reply.trim()) {
         setMessages((prev) => [
@@ -500,7 +509,7 @@ export default function BodhSetuAIPage() {
     >
       {/* Drag & Drop Overlay */}
       {isDragging && (
-        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs">
+        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-sm">
           <div className="rounded-2xl border-2 border-dashed border-white bg-slate-900/90 px-6 py-5 text-center text-white shadow-xl">
             <p className="text-sm font-semibold">
               Drop image, PDF, or code file here

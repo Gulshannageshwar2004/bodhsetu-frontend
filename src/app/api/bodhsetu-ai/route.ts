@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 
-export const maxDuration = 30;
+export const maxDuration = 60;
 
-const MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite"] as const;
+// Fast model pehle taaki 3-5 sec mein jawab aaye aur Vercel timeout na ho
+const MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"] as const;
 
 const SYSTEM_PROMPT = `
 You are BodhSetu AI, an expert, calm, human-like academic mentor for college and engineering students.
@@ -13,6 +14,7 @@ Rules you MUST strictly follow:
 3. Step-by-Step Exact Answers:
    - Start with a crisp 1-2 line direct answer or core definition.
    - Break complex topics, numericals, diagrams, and coding doubts into clear numbered steps (Step 1, Step 2, Step 3...).
+   - Keep formatting clean with Markdown headings, bullet points, code blocks, and compact tables where helpful.
    - When an image or PDF is uploaded (handwritten notes, question paper, flowchart, code screenshot), carefully read every word and equation first, then solve accurately step by step and verify the final result.
    - End academic explanations with a short 1-2 line "Exam Tip".
 4. Safety & Accuracy: If an uploaded image is too blurry to read clearly, ask for a clearer photo instead of guessing.
@@ -127,67 +129,82 @@ export async function POST(req: NextRequest) {
     let lastErrorMessage = "BodhSetu AI is busy right now. Please try again.";
 
     for (const model of MODELS) {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-goog-api-key": apiKey,
-          },
-          body: JSON.stringify({
-            systemInstruction: {
-              parts: [{ text: SYSTEM_PROMPT }],
-            },
-            contents,
-            generationConfig: {
-              maxOutputTokens: 8192,
-            },
-          }),
-        }
-      );
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 25000);
 
-      if (!res.ok) {
-        lastStatus = res.status;
-        const errText = await res.text();
-        console.error(`Gemini API error (${model}):`, res.status, errText);
-
-        try {
-          const parsed = JSON.parse(errText);
-          if (parsed?.error?.message) {
-            lastErrorMessage = `API Error (${res.status}): ${parsed.error.message}`;
+      try {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-goog-api-key": apiKey,
+            },
+            body: JSON.stringify({
+              systemInstruction: {
+                parts: [{ text: SYSTEM_PROMPT }],
+              },
+              contents,
+              generationConfig: {
+                temperature: 0.35,
+                maxOutputTokens: 3072,
+              },
+            }),
+            signal: controller.signal,
           }
-        } catch {
-          lastErrorMessage = `API Error (${res.status}). Please try again.`;
+        );
+
+        if (!res.ok) {
+          lastStatus = res.status;
+          const errText = await res.text();
+          console.error(`Gemini API error (${model}):`, res.status, errText);
+
+          try {
+            const parsed = JSON.parse(errText);
+            if (parsed?.error?.message) {
+              lastErrorMessage = `API Error (${res.status}): ${parsed.error.message}`;
+            }
+          } catch {
+            lastErrorMessage = `API Error (${res.status}). Please try again.`;
+          }
+
+          if (res.status === 401 || res.status === 403) {
+            break;
+          }
+          continue;
         }
 
-        // Auth error (401/403) par fallback try karne ka fayda nahi, turant dikhao
-        if (res.status === 401 || res.status === 403) {
-          break;
+        const data = await res.json();
+        const rawParts: Array<{ text?: string; thought?: boolean }> =
+          data?.candidates?.[0]?.content?.parts ?? [];
+
+        const reply = rawParts
+          .filter((p) => typeof p.text === "string" && !p.thought)
+          .map((p) => p.text)
+          .join("")
+          .trim();
+
+        if (reply) {
+          return NextResponse.json({ reply, model });
         }
-        continue;
+
+        console.error(`Empty response from ${model}:`, JSON.stringify(data));
+      } catch (err) {
+        if (err instanceof Error && err.name === "AbortError") {
+          lastStatus = 504;
+          lastErrorMessage = "Response took too long. Please try again.";
+          continue;
+        }
+        throw err;
+      } finally {
+        clearTimeout(timer);
       }
-
-      const data = await res.json();
-      const rawParts: Array<{ text?: string; thought?: boolean }> =
-        data?.candidates?.[0]?.content?.parts ?? [];
-
-      const reply = rawParts
-        .filter((p) => typeof p.text === "string" && !p.thought)
-        .map((p) => p.text)
-        .join("")
-        .trim();
-
-      if (reply) {
-        return NextResponse.json({ reply, model });
-      }
-
-      console.error(`Empty response from ${model}:`, JSON.stringify(data));
     }
 
     return NextResponse.json(
       { error: lastErrorMessage },
-      { status: lastStatus === 401 || lastStatus === 403 ? 500 : 502 }
+      { status: lastStatus === 401 || lastStatus === 403 ? 500 : lastStatus }
     );
   } catch (err) {
     console.error("BodhSetu AI route error:", err);
