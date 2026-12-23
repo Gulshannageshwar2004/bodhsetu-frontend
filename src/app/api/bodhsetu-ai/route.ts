@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 
+export const maxDuration = 30;
+
+const MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite"] as const;
+
 const SYSTEM_PROMPT = `
 You are BodhSetu AI, an expert, calm, human-like academic mentor for college and engineering students.
 
@@ -36,7 +40,7 @@ const ALLOWED_INLINE_MIMES = new Set([
 
 export async function POST(req: NextRequest) {
   try {
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (!apiKey) {
       return NextResponse.json(
         { error: "AI service is not configured yet. Please try again later." },
@@ -119,64 +123,72 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const res = await fetch(
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": apiKey,
-        },
-        body: JSON.stringify({
-          systemInstruction: {
-            parts: [{ text: SYSTEM_PROMPT }],
+    let lastStatus = 502;
+    let lastErrorMessage = "BodhSetu AI is busy right now. Please try again.";
+
+    for (const model of MODELS) {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": apiKey,
           },
-          contents,
-          generationConfig: {
-            temperature: 0.35,
-            maxOutputTokens: 8192,
-            thinkingConfig: {
-              thinkingBudget: 1024,
+          body: JSON.stringify({
+            systemInstruction: {
+              parts: [{ text: SYSTEM_PROMPT }],
             },
-          },
-        }),
+            contents,
+            generationConfig: {
+              maxOutputTokens: 8192,
+            },
+          }),
+        }
+      );
+
+      if (!res.ok) {
+        lastStatus = res.status;
+        const errText = await res.text();
+        console.error(`Gemini API error (${model}):`, res.status, errText);
+
+        try {
+          const parsed = JSON.parse(errText);
+          if (parsed?.error?.message) {
+            lastErrorMessage = `API Error (${res.status}): ${parsed.error.message}`;
+          }
+        } catch {
+          lastErrorMessage = `API Error (${res.status}). Please try again.`;
+        }
+
+        // Auth error (401/403) par fallback try karne ka fayda nahi, turant dikhao
+        if (res.status === 401 || res.status === 403) {
+          break;
+        }
+        continue;
       }
+
+      const data = await res.json();
+      const rawParts: Array<{ text?: string; thought?: boolean }> =
+        data?.candidates?.[0]?.content?.parts ?? [];
+
+      const reply = rawParts
+        .filter((p) => typeof p.text === "string" && !p.thought)
+        .map((p) => p.text)
+        .join("")
+        .trim();
+
+      if (reply) {
+        return NextResponse.json({ reply, model });
+      }
+
+      console.error(`Empty response from ${model}:`, JSON.stringify(data));
+    }
+
+    return NextResponse.json(
+      { error: lastErrorMessage },
+      { status: lastStatus === 401 || lastStatus === 403 ? 500 : 502 }
     );
-
-    if (!res.ok) {
-      const errText = await res.text();
-      console.error("Gemini API error:", res.status, errText);
-      return NextResponse.json(
-        {
-          error:
-            "BodhSetu AI is busy right now or could not read the file. Please try again.",
-        },
-        { status: 502 }
-      );
-    }
-
-    const data = await res.json();
-    const rawParts: Array<{ text?: string; thought?: boolean }> =
-      data?.candidates?.[0]?.content?.parts ?? [];
-
-    const reply = rawParts
-      .filter((p) => typeof p.text === "string" && !p.thought)
-      .map((p) => p.text)
-      .join("")
-      .trim();
-
-    if (!reply) {
-      console.error("Empty Gemini response:", JSON.stringify(data));
-      return NextResponse.json(
-        {
-          error:
-            "Could not generate an answer for that request. Please try again.",
-        },
-        { status: 502 }
-      );
-    }
-
-    return NextResponse.json({ reply });
   } catch (err) {
     console.error("BodhSetu AI route error:", err);
     return NextResponse.json(
