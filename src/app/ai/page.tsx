@@ -353,7 +353,7 @@ export default function BodhSetuAIPage() {
               </svg>
             </div>
             <h2 className="text-xl font-bold text-slate-900">
-              BodhSetu AI se apna doubt poochhein
+              Ask your doubt to BodhSetu AI 
             </h2>
             <p className="mt-1.5 max-w-md text-sm text-slate-600">
               Question type karo ya apni copy/exam paper ki photo & PDF upload
@@ -437,7 +437,7 @@ export default function BodhSetuAIPage() {
           <div className="flex items-start">
             <div className="flex items-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600 shadow-sm">
               <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-slate-800" />
-              <span>BodhSetu AI solve kar raha hai...</span>
+              <span>BodhSetu AI is solving...</span>
             </div>
           </div>
         )}
