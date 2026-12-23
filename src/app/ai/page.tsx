@@ -6,8 +6,8 @@ import Link from "next/link";
 type Attachment = {
   name: string;
   mimeType: string;
-  data: string; // base64 (no prefix) or plain text
-  previewUrl?: string; // image thumbnail display ke liye
+  data: string;
+  previewUrl?: string;
   sizeLabel: string;
   isText?: boolean;
 };
@@ -19,10 +19,10 @@ type Message = {
 };
 
 const STARTER_PROMPTS = [
-  "Compiler Design ke 6 phases step by step samjhao",
-  "DBMS Normalization (1NF, 2NF, 3NF) example ke saath",
-  "OS mein Deadlock kya hota hai aur prevent kaise karein?",
-  "Photo ya PDF upload karke koi bhi numerical solve karwao",
+  "Explain the 6 phases of Compiler Design step by step",
+  "Explain DBMS Normalization (1NF, 2NF, 3NF) with examples",
+  "What is Deadlock in OS and how can we prevent it?",
+  "Upload a photo or PDF to solve any question step by step",
 ];
 
 const TEXT_EXTENSIONS = [
@@ -48,16 +48,20 @@ function formatBytes(bytes: number) {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-// Badi phone photos ko cleanly compress karega taaki fast upload ho aur text crystal clear rahe
 function compressImage(
   file: File
-): Promise<{ data: string; previewUrl: string; mimeType: string; sizeLabel: string }> {
+): Promise<{
+  data: string;
+  previewUrl: string;
+  mimeType: string;
+  sizeLabel: string;
+}> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error("Image read nahi ho payi."));
+    reader.onerror = () => reject(new Error("Could not read the image file."));
     reader.onload = () => {
       const img = new Image();
-      img.onerror = () => reject(new Error("Valid image file select karo."));
+      img.onerror = () => reject(new Error("Please select a valid image file."));
       img.onload = () => {
         const MAX_DIM = 1400;
         let { width, height } = img;
@@ -76,7 +80,7 @@ function compressImage(
         canvas.height = height;
         const ctx = canvas.getContext("2d");
         if (!ctx) {
-          reject(new Error("Image process nahi ho payi."));
+          reject(new Error("Could not process the image."));
           return;
         }
         ctx.drawImage(img, 0, 0, width, height);
@@ -101,7 +105,7 @@ function compressImage(
 function readAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error("File read nahi ho payi."));
+    reader.onerror = () => reject(new Error("Could not read the file."));
     reader.onload = () => resolve(String(reader.result));
     reader.readAsDataURL(file);
   });
@@ -110,7 +114,7 @@ function readAsDataUrl(file: File): Promise<string> {
 function readAsText(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error("Text file read nahi ho payi."));
+    reader.onerror = () => reject(new Error("Could not read the text file."));
     reader.onload = () => resolve(String(reader.result));
     reader.readAsText(file);
   });
@@ -123,7 +127,6 @@ export default function BodhSetuAIPage() {
   const [error, setError] = useState("");
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
 
-  // Integrated File/Image Upload States
   const [attachment, setAttachment] = useState<Attachment | null>(null);
   const [isFileLoading, setIsFileLoading] = useState(false);
   const [loadingFileName, setLoadingFileName] = useState("");
@@ -136,16 +139,16 @@ export default function BodhSetuAIPage() {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, loading]);
 
-  // Temp preview URL memory cleanup
   useEffect(() => {
     return () => {
       if (tempPreviewUrl) URL.revokeObjectURL(tempPreviewUrl);
     };
   }, [tempPreviewUrl]);
 
-  // Submit button tabhi active hoga jab file load ho chuki ho aur koi message ya ready attachment ho
   const canSubmit =
-    !loading && !isFileLoading && (input.trim().length > 0 || attachment !== null);
+    !loading &&
+    !isFileLoading &&
+    (input.trim().length > 0 || attachment !== null);
 
   async function handleFileSelect(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -164,9 +167,10 @@ export default function BodhSetuAIPage() {
       file.type.startsWith("text/") ||
       TEXT_EXTENSIONS.some((ext) => lowerName.endsWith(ext));
 
+    let createdTempUrl: string | null = null;
     if (isImage) {
-      const objUrl = URL.createObjectURL(file);
-      setTempPreviewUrl(objUrl);
+      createdTempUrl = URL.createObjectURL(file);
+      setTempPreviewUrl(createdTempUrl);
     } else {
       setTempPreviewUrl(null);
     }
@@ -174,7 +178,7 @@ export default function BodhSetuAIPage() {
     try {
       if (isImage) {
         if (file.size > 12 * 1024 * 1024) {
-          throw new Error("Image 12 MB se chhoti honi chahiye.");
+          throw new Error("Image size must be under 12 MB.");
         }
         const compressed = await compressImage(file);
         setAttachment({
@@ -186,7 +190,7 @@ export default function BodhSetuAIPage() {
         });
       } else if (isPdf) {
         if (file.size > 3 * 1024 * 1024) {
-          throw new Error("PDF file max 3 MB tak upload kar sakte ho.");
+          throw new Error("PDF size must be under 3 MB.");
         }
         const dataUrl = await readAsDataUrl(file);
         const base64 = dataUrl.split(",")[1] || "";
@@ -198,7 +202,7 @@ export default function BodhSetuAIPage() {
         });
       } else if (isTextFile) {
         if (file.size > 500 * 1024) {
-          throw new Error("Text/Code file max 500 KB tak allowed hai.");
+          throw new Error("Text or code file must be under 500 KB.");
         }
         const textData = await readAsText(file);
         setAttachment({
@@ -210,19 +214,19 @@ export default function BodhSetuAIPage() {
         });
       } else {
         throw new Error(
-          "Sirf Image (JPG/PNG/WebP), PDF, ya Code/Text file upload kar sakte ho."
+          "Only images (JPG, PNG, WebP), PDFs, and code/text files are supported."
         );
       }
     } catch (err) {
       setAttachment(null);
       setError(
-        err instanceof Error ? err.message : "File load karne mein error aaya."
+        err instanceof Error ? err.message : "Failed to load the file."
       );
     } finally {
       setIsFileLoading(false);
       setLoadingFileName("");
-      if (tempPreviewUrl) {
-        URL.revokeObjectURL(tempPreviewUrl);
+      if (createdTempUrl) {
+        URL.revokeObjectURL(createdTempUrl);
         setTempPreviewUrl(null);
       }
     }
@@ -255,7 +259,6 @@ export default function BodhSetuAIPage() {
     setLoading(true);
 
     try {
-      // API ko clean payload bhejo (previewUrl frontend ke liye hi hai)
       const apiMessages = updated.map((m) => ({
         role: m.role,
         content: m.content,
@@ -277,7 +280,7 @@ export default function BodhSetuAIPage() {
 
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error || "Jawab lane mein dikkat aayi.");
+        setError(data.error || "Could not get a response. Please try again.");
       } else {
         setMessages((prev) => [
           ...prev,
@@ -285,7 +288,7 @@ export default function BodhSetuAIPage() {
         ]);
       }
     } catch {
-      setError("Internet connection check karo aur dobara try karo.");
+      setError("Network error. Please check your internet connection.");
     } finally {
       setLoading(false);
     }
@@ -353,11 +356,11 @@ export default function BodhSetuAIPage() {
               </svg>
             </div>
             <h2 className="text-xl font-bold text-slate-900">
-              Ask your doubt to BodhSetu AI 
+              Ask BodhSetu AI anything
             </h2>
             <p className="mt-1.5 max-w-md text-sm text-slate-600">
-              Question type karo ya apni copy/exam paper ki photo & PDF upload
-              karo — step-by-step exact solution milega.
+              Type your question or upload a photo of your notes, exam paper, or
+              PDF for clear step-by-step solutions.
             </p>
 
             <div className="mt-6 grid w-full grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -389,7 +392,6 @@ export default function BodhSetuAIPage() {
                     : "border border-slate-200 bg-white text-slate-800 shadow-sm"
                 }`}
               >
-                {/* Uploaded Image or File inside User Bubble */}
                 {msg.attachment && (
                   <div className="mb-2.5">
                     {msg.attachment.previewUrl ? (
@@ -437,7 +439,7 @@ export default function BodhSetuAIPage() {
           <div className="flex items-start">
             <div className="flex items-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600 shadow-sm">
               <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-slate-800" />
-              <span>BodhSetu AI is solving...</span>
+              <span>BodhSetu AI is thinking...</span>
             </div>
           </div>
         )}
@@ -454,7 +456,6 @@ export default function BodhSetuAIPage() {
       {/* Integrated Input + File Preview Dock */}
       <div className="sticky bottom-16 sm:bottom-0 border-t border-slate-200 bg-white px-3 py-2.5">
         <div className="mx-auto max-w-3xl">
-          {/* Hidden File Input */}
           <input
             ref={fileInputRef}
             type="file"
@@ -463,13 +464,10 @@ export default function BodhSetuAIPage() {
             className="hidden"
           />
 
-          {/* Integrated Box: Preview + Input + Send ek hi clean card mein */}
           <div className="rounded-2xl border border-slate-300 bg-slate-50 p-2 transition focus-within:border-slate-900 focus-within:bg-white">
-            {/* File Loading State OR Ready Preview */}
             {(isFileLoading || attachment) && (
               <div className="mb-2 flex items-center justify-between rounded-xl border border-slate-200 bg-white p-2 shadow-xs">
                 <div className="flex items-center gap-2.5 overflow-hidden">
-                  {/* Thumbnail / Loader Box */}
                   <div className="relative flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
                     {isFileLoading ? (
                       <>
@@ -499,7 +497,6 @@ export default function BodhSetuAIPage() {
                     )}
                   </div>
 
-                  {/* Filename & Live Status */}
                   <div className="min-w-0">
                     <p className="truncate text-xs font-semibold text-slate-800">
                       {isFileLoading ? loadingFileName : attachment?.name}
@@ -507,7 +504,7 @@ export default function BodhSetuAIPage() {
                     {isFileLoading ? (
                       <p className="mt-0.5 flex items-center gap-1.5 text-[11px] font-medium text-amber-600">
                         <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-amber-500" />
-                        Image / File load ho rahi hai...
+                        Loading file...
                       </p>
                     ) : (
                       <p className="mt-0.5 flex items-center gap-1.5 text-[11px] font-medium text-emerald-600">
@@ -518,12 +515,11 @@ export default function BodhSetuAIPage() {
                   </div>
                 </div>
 
-                {/* Remove button (sirf load hone ke baad) */}
                 {!isFileLoading && attachment && (
                   <button
                     type="button"
                     onClick={removeAttachment}
-                    aria-label="File hatayein"
+                    aria-label="Remove file"
                     className="ml-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 hover:text-slate-900"
                   >
                     ✕
@@ -532,7 +528,6 @@ export default function BodhSetuAIPage() {
               </div>
             )}
 
-            {/* Main Form Row */}
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -540,12 +535,11 @@ export default function BodhSetuAIPage() {
               }}
               className="flex items-center gap-2"
             >
-              {/* Integrated Attach Image/File Button */}
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={loading || isFileLoading}
-                title="Photo ya PDF upload karein"
+                title="Upload image or PDF"
                 className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-600 transition hover:bg-slate-200/70 hover:text-slate-900 disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <svg
@@ -563,23 +557,21 @@ export default function BodhSetuAIPage() {
                 </svg>
               </button>
 
-              {/* Question Input */}
               <input
                 type="text"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 placeholder={
                   isFileLoading
-                    ? "File load ho rahi hai, thoda ruko..."
+                    ? "Loading file, please wait..."
                     : attachment
-                    ? "Is file ke baare mein kya poochhna hai? (optional)"
-                    : "Doubt likho ya photo/PDF upload karo..."
+                    ? "Ask a question about this file (optional)..."
+                    : "Ask a doubt or upload a photo / PDF..."
                 }
                 maxLength={2000}
                 className="flex-1 bg-transparent px-1 py-2 text-sm text-slate-900 outline-none placeholder:text-slate-400"
               />
 
-              {/* Submit Button — File loading ya empty hone par dhundhla & disabled */}
               <button
                 type="submit"
                 disabled={!canSubmit}

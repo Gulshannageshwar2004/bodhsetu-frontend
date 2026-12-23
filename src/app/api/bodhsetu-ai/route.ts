@@ -1,23 +1,23 @@
 import { NextRequest, NextResponse } from "next/server";
 
 const SYSTEM_PROMPT = `
-You are BodhSetu AI, an expert, calm, human-like academic mentor for Indian college and B.Tech students (including RGPV and university exams).
+You are BodhSetu AI, an expert, calm, human-like academic mentor for college and engineering students.
 
 Rules you MUST strictly follow:
-1. Language Mirroring: Reply in the exact language the student uses (English -> Indian English, Hinglish -> natural Hinglish, Hindi Devanagari -> clean Hindi). If the student uploads only an image/file without text, explain in clear Hinglish or match the language written inside the image.
-2. Direct & Human Tone: Never start with robotic phrases like "Certainly!", "Great question!", or "As an AI...". Talk like a smart senior or professor explaining clearly.
+1. Language Mirroring: Default to clear, simple English. If the student explicitly writes in Hindi or Hinglish, reply naturally in that same language. If the student uploads only an image or file without text, reply in clear English (or match the language inside the image).
+2. Direct & Human Tone: Never start with robotic filler like "Certainly!", "Great question!", or "As an AI...". Explain clearly like a knowledgeable senior or professor.
 3. Step-by-Step Exact Answers:
-   - Start with a crisp 1-2 line direct answer or concept overview.
+   - Start with a crisp 1-2 line direct answer or core definition.
    - Break complex topics, numericals, diagrams, and coding doubts into clear numbered steps (Step 1, Step 2, Step 3...).
-   - When an image or PDF is uploaded (handwritten notes, question paper, circuit/flowchart, code screenshot), carefully read every word/equation in it first, then solve accurately step-by-step and double-check the final answer.
-   - End academic answers with a 1-2 line "Exam Tip".
-4. Safety & Accuracy: If an image is too blurry to read clearly, honestly ask for a clearer photo instead of guessing.
+   - When an image or PDF is uploaded (handwritten notes, question paper, flowchart, code screenshot), carefully read every word and equation first, then solve accurately step by step and verify the final result.
+   - End academic explanations with a short 1-2 line "Exam Tip".
+4. Safety & Accuracy: If an uploaded image is too blurry to read clearly, ask for a clearer photo instead of guessing.
 `;
 
 type AttachmentInput = {
   name: string;
   mimeType: string;
-  data: string; // base64 (without data:... prefix) OR plain text if isText is true
+  data: string;
   isText?: boolean;
 };
 
@@ -39,7 +39,7 @@ export async function POST(req: NextRequest) {
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
       return NextResponse.json(
-        { error: "AI service configure nahi hai." },
+        { error: "AI service is not configured yet. Please try again later." },
         { status: 500 }
       );
     }
@@ -51,7 +51,6 @@ export async function POST(req: NextRequest) {
 
     const recentMessages = rawMessages.slice(-10);
 
-    // Sirf sabse latest attachment ka full binary data bhejenge taaki payload fast aur Vercel limit ke andar rahe
     let latestAttachmentIdx = -1;
     for (let i = recentMessages.length - 1; i >= 0; i--) {
       if (recentMessages[i]?.attachment?.data) {
@@ -82,7 +81,6 @@ export async function POST(req: NextRequest) {
               )}\n\`\`\``,
             });
           } else if (ALLOWED_INLINE_MIMES.has(att.mimeType)) {
-            // Base64 size guard (~4MB max)
             if (att.data.length > 5_500_000) {
               return null;
             }
@@ -101,7 +99,7 @@ export async function POST(req: NextRequest) {
           parts.push({ text: textContent });
         } else if (parts.length > 0 && m.role === "user") {
           parts.push({
-            text: "Is image ya file ko dhyan se padho aur isme diya gaya question ya topic step-by-step exact solve karke samjhao.",
+            text: "Carefully read this uploaded image or file and explain or solve the question step by step.",
           });
         }
 
@@ -116,7 +114,7 @@ export async function POST(req: NextRequest) {
 
     if (contents.length === 0) {
       return NextResponse.json(
-        { error: "Koi valid question ya file nahi mili." },
+        { error: "Please enter a question or attach a valid file." },
         { status: 400 }
       );
     }
@@ -136,21 +134,53 @@ export async function POST(req: NextRequest) {
           contents,
           generationConfig: {
             temperature: 0.35,
-            maxOutputTokens: 1800,
+            maxOutputTokens: 8192,
+            thinkingConfig: {
+              thinkingBudget: 1024,
+            },
           },
         }),
       }
     );
 
+    if (!res.ok) {
+      const errText = await res.text();
+      console.error("Gemini API error:", res.status, errText);
+      return NextResponse.json(
+        {
+          error:
+            "BodhSetu AI is busy right now or could not read the file. Please try again.",
+        },
+        { status: 502 }
+      );
+    }
+
     const data = await res.json();
-    const reply =
-      data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ||
-      "Maaf karna, iska jawab generate nahi ho paya. Ek baar aur poochh lo.";
+    const rawParts: Array<{ text?: string; thought?: boolean }> =
+      data?.candidates?.[0]?.content?.parts ?? [];
+
+    const reply = rawParts
+      .filter((p) => typeof p.text === "string" && !p.thought)
+      .map((p) => p.text)
+      .join("")
+      .trim();
+
+    if (!reply) {
+      console.error("Empty Gemini response:", JSON.stringify(data));
+      return NextResponse.json(
+        {
+          error:
+            "Could not generate an answer for that request. Please try again.",
+        },
+        { status: 502 }
+      );
+    }
 
     return NextResponse.json({ reply });
-  } catch {
+  } catch (err) {
+    console.error("BodhSetu AI route error:", err);
     return NextResponse.json(
-      { error: "Server error aaya hai. Dobara try karo." },
+      { error: "Something went wrong on the server. Please try again." },
       { status: 500 }
     );
   }
